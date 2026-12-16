@@ -31,6 +31,48 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,
                 if(std::abs(velocity.y)<0.25f) velocity.y=0.0f;
             }
         }
+        // Optional pairwise AABB contacts. Both objects must explicitly enable collision.
+        for(std::size_t a=0;a<scene.objects.size();++a) {
+            auto& first=scene.objects[a];
+            if(!first.collisionEnabled||first.type==PrimitiveType::Plane) continue;
+            for(std::size_t b=a+1;b<scene.objects.size();++b) {
+                auto& second=scene.objects[b];
+                if(!second.collisionEnabled||second.type==PrimitiveType::Plane) continue;
+                const Vector3 firstHalf{std::max(0.05f,std::abs(first.scale.x)),
+                                        std::max(0.05f,std::abs(first.scale.y)),
+                                        std::max(0.05f,std::abs(first.scale.z))};
+                const Vector3 secondHalf{std::max(0.05f,std::abs(second.scale.x)),
+                                         std::max(0.05f,std::abs(second.scale.y)),
+                                         std::max(0.05f,std::abs(second.scale.z))};
+                const float dx=second.position.x-first.position.x;
+                const float dy=second.position.y-first.position.y;
+                const float dz=second.position.z-first.position.z;
+                const float overlapX=firstHalf.x+secondHalf.x-std::abs(dx);
+                const float overlapY=firstHalf.y+secondHalf.y-std::abs(dy);
+                const float overlapZ=firstHalf.z+secondHalf.z-std::abs(dz);
+                if(overlapX<=0.0f||overlapY<=0.0f||overlapZ<=0.0f) continue;
+                const float signX=dx>=0.0f?1.0f:-1.0f;
+                const float signY=dy>=0.0f?1.0f:-1.0f;
+                const float signZ=dz>=0.0f?1.0f:-1.0f;
+                if(overlapY<=overlapX&&overlapY<=overlapZ) {
+                    const float correction=overlapY*0.5f;
+                    first.position.y-=signY*correction;
+                    second.position.y+=signY*correction;
+                    if(velocities[a].y*signY>0.0f) velocities[a].y=0.0f;
+                    if(velocities[b].y*signY<0.0f) velocities[b].y=0.0f;
+                } else if(overlapX<=overlapZ) {
+                    const float correction=overlapX*0.5f;
+                    first.position.x-=signX*correction;
+                    second.position.x+=signX*correction;
+                    velocities[a].x=0.0f; velocities[b].x=0.0f;
+                } else {
+                    const float correction=overlapZ*0.5f;
+                    first.position.z-=signZ*correction;
+                    second.position.z+=signZ*correction;
+                    velocities[a].z=0.0f; velocities[b].z=0.0f;
+                }
+            }
+        }
     }
 }
 } // namespace kix
