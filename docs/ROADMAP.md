@@ -1,40 +1,36 @@
 # Kix Engine Roadmap
 
-Checked items are implemented in source and covered by desktop tests or Android build checks. Physical-device behavior must be verified on a device before being marked device-tested.
+Checked items are implemented in source and covered by desktop tests or Android build checks. Physical-device behavior is not marked verified without device testing.
 
-## 0.5 — Mobile creator workspace (current)
-- [x] C++17 runtime core, scene graph, and Camera3D.
-- [x] Cube, Sphere, Plane, and Cylinder procedural meshes.
-- [x] Dock-based mobile layout: left Assets/Scene tree, center viewport, right Inspector.
-- [x] Drag-and-drop primitive placement from the left dock into the world.
-- [x] Tap viewport or hierarchy to select an object.
-- [x] Rename selected objects using Android's soft keyboard.
-- [x] Live position values displayed near selected objects.
-- [x] Axis-specific MOVE tool for X, Y, and Z.
-- [x] Inspector controls for position, rotation, scale, RGB color, roughness, and metallic.
-- [x] Bottom toolbar removed; top-bar Save and Move actions.
-- [x] Camera-following floating-origin flat ground and visible grid.
-- [x] Brighter ambient and procedural environment lighting/reflections.
-- [x] Save/load KixScript in app-private storage.
+## 0.6 — Mobile editor, rendering and runtime (current)
+- [x] C++17 scene core, Camera3D and procedural primitives.
+- [x] Left Assets/Scene dock, 3D viewport and right Inspector.
+- [x] Full scene save/restore for camera, object names, transforms, materials and animation settings.
+- [x] World-space X/Y/Z transform arrows with touch dragging constrained to the selected axis.
+- [x] Remove the visible editor grid while retaining a clean flat ground surface.
+- [x] Directional shadow map with percentage-closer filtering.
+- [x] Procedural six-face cubemap reflections with roughness-based mip selection.
+- [x] RUN/STOP gravity simulation with fixed substeps and ground collision.
+- [x] Slightly enlarged default primitives.
+- [x] Android immersive fullscreen with focus-regain handling.
 
-## 0.6 — Rendering and scene authoring
-- [ ] Actual GPU picking / ray-object intersection for precise selection.
-- [ ] HDR cubemap environment lighting and prefiltered IBL.
-- [ ] Screen-space reflections (SSR) or a mobile reflection alternative.
-- [ ] Directional shadow maps with PCF filtering.
-- [ ] Textures and image import.
-- [ ] Undo/redo and numeric keyboard fields in the Inspector.
-- [ ] External OBJ/glTF model import.
-- [ ] Snap-to-grid and transform handles with axis arrows.
+## 0.7 — Authoring and rendering quality
+- [ ] Precise ray/mesh selection and multi-touch-safe editor navigation.
+- [ ] HDR environment import and prefiltered physically based IBL.
+- [ ] Cascaded shadows and adjustable quality settings.
+- [ ] Material textures, normal maps and image import.
+- [ ] Undo/redo, delete/duplicate and scrollable scene hierarchy.
+- [ ] OBJ/glTF import and model resource management.
 
-## 0.7 — Runtime systems
-- [ ] Physics and collision.
-- [ ] Fixed-timestep simulation.
-- [ ] Input abstraction for touch, mouse, and keyboard.
-- [ ] GPU profiling and per-device performance budgets.
+## 0.8 — Runtime systems
+- [ ] Rigid-body collision between objects, friction and restitution controls.
+- [ ] Shared fixed-step accumulator for physics and animation.
+- [ ] Input abstraction for touch, mouse and keyboard.
+- [ ] GPU profiling, device capability detection and rendering quality tiers.
 - [ ] Vulkan backend evaluation.
 
-## Rules
-- Keep platform-specific APIs outside the portable core.
-- Keep KixScript readable and beginner-friendly.
-- Do not describe procedural reflections as ray tracing, SSR, or captured HDR IBL.
+## Technical boundaries
+- The current reflection implementation is a generated cubemap, not SSR or ray tracing.
+- Shadows use one directional depth map, not cascaded maps.
+- Gravity collides with the flat floor; object-to-object rigid-body collisions remain future work.
+- Desktop CI and APK packaging do not certify runtime behavior on every Android phone.

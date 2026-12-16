@@ -1,5 +1,6 @@
 #include <android/asset_manager.h>
 #include <android/input.h>
+#include <jni.h>
 #include <android/keycodes.h>
 #include <android/log.h>
 #include <android/native_activity.h>
@@ -13,7 +14,9 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 #include <kix/render/GLES3Renderer.hpp>
+#include <kix/physics/PhysicsWorld.hpp>
 
 #define KIX_LOG_TAG "KixEngine"
 #define KIX_LOGE(...) __android_log_print(ANDROID_LOG_ERROR,KIX_LOG_TAG,__VA_ARGS__)
@@ -28,6 +31,10 @@ struct AppState {
     kix::SceneDocument scene;
     bool rendererReady{false};
     bool moveMode{false};
+    bool running{false};
+    int draggingAxis{-1};
+    float lastFrameTime{0.0f};
+    std::vector<kix::Vector3> velocities;
     bool touchActive{false};
     bool draggingPrimitive{false};
     bool nameEditing{false};
@@ -114,6 +121,7 @@ char keyToAscii(int keyCode,int metaState) {
 }
 void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position) {
     kix::SceneObjectSpec object;
+    object.scale={1.15f,1.15f,1.15f};
     object.type=static_cast<kix::PrimitiveType>(std::clamp(primitiveType,0,3));
     const std::size_t number=state.scene.objects.size()+1U;
     const char* baseName=primitiveType==1?"Sphere":(primitiveType==2?"Plane":
@@ -207,6 +215,13 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         state.moveMode=!state.moveMode;
         return;
     }
+    if(action==3) {
+        state.running=!state.running;
+        state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
+        state.lastFrameTime=0.0f;
+        KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
+        return;
+    }
     if(action>=100) adjustSelected(state,action);
 }
 int32_t onInput(android_app* app,AInputEvent* event) {
@@ -242,9 +257,18 @@ int32_t onInput(android_app* app,AInputEvent* event) {
 
     if(action==AMOTION_EVENT_ACTION_DOWN) {
         state->touchActive=true;
+        state->draggingAxis=-1;
         state->lastX=state->downX=state->pointerX=x;
         state->lastY=state->downY=state->pointerY=y;
         state->pressedAction=state->renderer.editorActionAt(x,y);
+        const bool viewportTouch=x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop());
+        if(viewportTouch&&state->moveMode&&selectedObject(*state)) {
+            state->draggingAxis=state->renderer.pickGizmoAxis(state->scene,state->selectedIndex,x,y);
+            if(state->draggingAxis>=0) {
+                state->activeAxis=state->draggingAxis;
+                state->pressedAction=-1;
+            }
+        }
         state->draggingPrimitive=state->pressedAction>=10&&state->pressedAction<=13;
         state->draggedPrimitiveType=state->draggingPrimitive?state->pressedAction-10:-1;
         state->pinchDistance=pointerDistance(event);
@@ -264,6 +288,9 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             state->pinchDistance=distance;
         } else if(state->draggingPrimitive) {
             // The ghost preview follows the finger. The object is created on drop.
+        } else if(state->draggingAxis>=0) {
+            state->renderer.dragObjectAlongAxis(state->scene,state->selectedIndex,state->draggingAxis,
+                                                state->lastX,state->lastY,x,y);
         } else {
             const float dx=x-state->lastX;
             const float dy=y-state->lastY;
@@ -300,8 +327,8 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             } else if(state->pressedAction>=0&&std::abs(x-state->downX)<18.0f&&
                       std::abs(y-state->downY)<18.0f) {
                 handleEditorAction(app,*state,state->pressedAction);
-            } else if(state->pressedAction<0&&state->downX>=viewLeft&&state->downX<viewRight&&
-                      state->downY>=static_cast<float>(state->renderer.viewportTop())) {
+            } else if(state->pressedAction<0&&state->draggingAxis<0&&state->downX>=viewLeft&&
+                      state->downX<viewRight&&state->downY>=static_cast<float>(state->renderer.viewportTop())) {
                 const int picked=state->renderer.pickObject(state->scene,0.0f,x,y);
                 if(picked>=0) selectObject(*state,picked);
             }
@@ -310,10 +337,32 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         state->pressedAction=-1;
         state->draggingPrimitive=false;
         state->draggedPrimitiveType=-1;
+        state->draggingAxis=-1;
         state->pinchDistance=0.0f;
         return 1;
     }
     return 0;
+}
+
+void applyImmersiveMode(android_app* app) {
+    if(!app||!app->activity||!app->activity->vm||!app->activity->clazz)return;
+    JavaVM* vm=app->activity->vm;JNIEnv* env=nullptr;bool attached=false;
+    const jint status=vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6);
+    if(status==JNI_EDETACHED){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
+    else if(status!=JNI_OK)return;
+    jclass activityClass=env->GetObjectClass(app->activity->clazz);
+    jmethodID getWindow=activityClass?env->GetMethodID(activityClass,"getWindow","()Landroid/view/Window;"):nullptr;
+    jobject window=getWindow?env->CallObjectMethod(app->activity->clazz,getWindow):nullptr;
+    jclass windowClass=window?env->GetObjectClass(window):nullptr;
+    jmethodID getDecor=windowClass?env->GetMethodID(windowClass,"getDecorView","()Landroid/view/View;"):nullptr;
+    jobject decor=getDecor?env->CallObjectMethod(window,getDecor):nullptr;
+    jclass viewClass=decor?env->GetObjectClass(decor):nullptr;
+    jmethodID setFlags=viewClass?env->GetMethodID(viewClass,"setSystemUiVisibility","(I)V"):nullptr;
+    if(setFlags){constexpr jint flags=4|2|4096|256|512|1024;env->CallVoidMethod(decor,setFlags,flags);}
+    if(env->ExceptionCheck())env->ExceptionClear();
+    if(viewClass)env->DeleteLocalRef(viewClass);if(decor)env->DeleteLocalRef(decor);
+    if(windowClass)env->DeleteLocalRef(windowClass);if(window)env->DeleteLocalRef(window);
+    if(activityClass)env->DeleteLocalRef(activityClass);if(attached)vm->DetachCurrentThread();
 }
 
 void releaseGraphics(AppState& state) {
@@ -349,6 +398,7 @@ bool initializeGraphics(android_app* app,AppState& state) {
        !eglMakeCurrent(state.display,state.surface,state.surface,state.context)) {
         KIX_LOGE("Could not create EGL window/context"); releaseGraphics(state); return false;
     }
+    applyImmersiveMode(app);
     EGLint width=1,height=1;
     eglQuerySurface(state.display,state.surface,EGL_WIDTH,&width);
     eglQuerySurface(state.display,state.surface,EGL_HEIGHT,&height);
@@ -377,6 +427,8 @@ void handleCommand(android_app* app,int32_t command) {
             eglQuerySurface(state->display,state->surface,EGL_HEIGHT,&height);
             state->renderer.resize(width,height);
         }
+    } else if(command==APP_CMD_GAINED_FOCUS) {
+        applyImmersiveMode(app);
     } else if(command==APP_CMD_SAVE_STATE||command==APP_CMD_PAUSE) {
         if(!state->savePath.empty()) saveScene(*state);
     }
@@ -404,6 +456,7 @@ void android_main(android_app* app) {
         state.scene.objects.push_back(cube);
     }
     state.selectedIndex=state.scene.objects.empty()?-1:0;
+    state.velocities.resize(state.scene.objects.size());
     app->userData=&state;
     app->onAppCmd=handleCommand;
     app->onInputEvent=onInput;
@@ -418,9 +471,13 @@ void android_main(android_app* app) {
         }
         if(app->destroyRequested) break;
         if(state.rendererReady&&state.display!=EGL_NO_DISPLAY) {
-            state.renderer.draw(state.scene,elapsed(state.start));
+            const float now=elapsed(state.start);
+            const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
+            state.lastFrameTime=now;
+            if(state.running) kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+            state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
-                                         state.draggingPrimitive,state.draggedPrimitiveType,
+                                         state.running,state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
             if(!eglSwapBuffers(state.display,state.surface))
                 KIX_LOGE("eglSwapBuffers failed: 0x%x",eglGetError());

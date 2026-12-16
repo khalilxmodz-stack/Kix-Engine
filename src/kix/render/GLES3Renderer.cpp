@@ -9,6 +9,7 @@
 #include <climits>
 #include <string>
 #include <vector>
+#include <limits>
 
 namespace kix {
 namespace {
@@ -52,6 +53,31 @@ GLuint linkProgram(const char* vertexSource,const char* fragmentSource,std::stri
         return 0;
     }
     return program;
+}
+
+Matrix4 makeLookAt(const Vector3& eye,const Vector3& target) {
+    Vector3 f=(target-eye).normalized(); if(f.lengthSquared()<1.0e-8f)f={0,0,-1};
+    Vector3 r=Vector3::cross(f,{0,1,0}).normalized(); if(r.lengthSquared()<1.0e-8f)r={1,0,0};
+    const Vector3 u=Vector3::cross(r,f).normalized(); Matrix4 m=Matrix4::identity();
+    m.at(0,0)=r.x;m.at(0,1)=r.y;m.at(0,2)=r.z;m.at(0,3)=-Vector3::dot(r,eye);
+    m.at(1,0)=u.x;m.at(1,1)=u.y;m.at(1,2)=u.z;m.at(1,3)=-Vector3::dot(u,eye);
+    m.at(2,0)=-f.x;m.at(2,1)=-f.y;m.at(2,2)=-f.z;m.at(2,3)=Vector3::dot(f,eye);
+    return m;
+}
+Matrix4 makeOrtho(float l,float r,float b,float t,float n,float f) {
+    Matrix4 m=Matrix4::identity();m.at(0,0)=2/(r-l);m.at(1,1)=2/(t-b);m.at(2,2)=-2/(f-n);
+    m.at(0,3)=-(r+l)/(r-l);m.at(1,3)=-(t+b)/(t-b);m.at(2,3)=-(f+n)/(f-n);return m;
+}
+Matrix4 lightVP(const SceneDocument& s) {
+    const Vector3 center{s.camera.target().x,0.0f,s.camera.target().z};
+    const Vector3 direction=Vector3{0.48f,0.82f,0.31f}.normalized();
+    return makeOrtho(-24,24,-24,24,0.1f,90.0f)*makeLookAt(center+direction*38.0f,center);
+}
+Matrix4 modelFor(const SceneObjectSpec& o,float time) {
+    Vector3 degrees=o.rotationDegrees+o.rotatePerSecondDegrees*time;
+    if(o.spin&&o.rotatePerSecondDegrees.lengthSquared()<1.0e-8f)degrees.y+=time*45.0f;
+    const Quaternion q=Quaternion::fromEulerRadians(degrees*(3.1415926535f/180.0f));
+    return Matrix4::translation(o.position+o.movePerSecond*time)*Matrix4::rotation(q)*Matrix4::scaling(o.scale);
 }
 
 struct UiVertex { float x,y,r,g,b,a; };
@@ -187,44 +213,83 @@ void GLES3Renderer::shutdownMesh(GpuMesh& mesh) noexcept {
     mesh=GpuMesh{};
 }
 
+bool GLES3Renderer::createEnvironmentMap(std::string* error) {
+    constexpr int size=64;glGenTextures(1,&environmentCube_);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
+    const Vector3 sun=Vector3{0.48f,0.82f,0.31f}.normalized();
+    for(int face=0;face<6;++face) {
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size*size*4));
+        for(int y=0;y<size;++y)for(int x=0;x<size;++x) {
+            const float u=2.0f*(static_cast<float>(x)+0.5f)/size-1.0f;
+            const float v=2.0f*(static_cast<float>(y)+0.5f)/size-1.0f;Vector3 d;
+            switch(face){case 0:d={1,-v,-u};break;case 1:d={-1,-v,u};break;case 2:d={u,1,v};break;
+                case 3:d={u,-1,-v};break;case 4:d={u,-v,1};break;default:d={-u,-v,-1};break;}
+            d=d.normalized();std::array<float,3> color{};
+            if(d.y>=0){const float h=std::clamp(d.y,0.0f,1.0f);color={0.16f+0.48f*h,0.25f+0.53f*h,0.38f+0.57f*h};}
+            else {const float g=std::clamp(1.0f+d.y,0.0f,1.0f);color={0.10f+0.20f*g,0.12f+0.22f*g,0.14f+0.25f*g};}
+            const float glow=std::pow(std::max(Vector3::dot(d,sun),0.0f),180.0f)*2.2f;
+            color[0]+=glow;color[1]+=glow*0.88f;color[2]+=glow*0.68f;
+            const std::size_t i=static_cast<std::size_t>((y*size+x)*4);
+            for(int k=0;k<3;++k)pixels[i+static_cast<std::size_t>(k)]=static_cast<std::uint8_t>(std::clamp(color[static_cast<std::size_t>(k)]*255.0f,0.0f,255.0f));
+            pixels[i+3]=255;
+        }
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+static_cast<GLenum>(face),0,GL_RGBA,size,size,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);glBindTexture(GL_TEXTURE_CUBE_MAP,0);
+    if(!environmentCube_||glGetError()!=GL_NO_ERROR){if(error)*error="Could not create environment cubemap";return false;}
+    return true;
+}
+bool GLES3Renderer::createShadowMap(std::string* error) {
+    static const char* vs="#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uModel;uniform mat4 uLightViewProjection;void main(){gl_Position=uLightViewProjection*uModel*vec4(aPosition,1.0);}\n";
+    static const char* fs="#version 300 es\nprecision highp float;void main(){}\n";
+    shadowProgram_=linkProgram(vs,fs,error);if(!shadowProgram_)return false;
+    shadowModelLocation_=glGetUniformLocation(shadowProgram_,"uModel");
+    shadowViewProjectionLocation_=glGetUniformLocation(shadowProgram_,"uLightViewProjection");
+    glGenTextures(1,&shadowTexture_);glBindTexture(GL_TEXTURE_2D,shadowTexture_);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,shadowResolution_,shadowResolution_,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1,&shadowFramebuffer_);glBindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,shadowTexture_,0);
+    const GLenum none=GL_NONE;glDrawBuffers(1,&none);glReadBuffer(GL_NONE);
+    const GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);glBindTexture(GL_TEXTURE_2D,0);
+    if(status!=GL_FRAMEBUFFER_COMPLETE){if(error)*error="Shadow framebuffer incomplete: "+std::to_string(status);return false;}
+    shadowsReady_=true;return true;
+}
 bool GLES3Renderer::initialize(std::string* error) {
     static const char* vertexSource=
-        "#version 300 es\n"
-        "layout(location=0) in vec3 aPosition; layout(location=1) in vec3 aNormal;\n"
-        "uniform mat4 uMvp; uniform mat4 uModel;\n"
-        "out vec3 vWorldPosition; out vec3 vWorldNormal;\n"
-        "void main(){ vec4 world=uModel*vec4(aPosition,1.0);"
-        "vWorldPosition=world.xyz;"
-        "vWorldNormal=normalize(mat3(transpose(inverse(uModel)))*aNormal);"
-        "gl_Position=uMvp*vec4(aPosition,1.0); }\n";
+        "#version 300 es\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec3 aNormal;"
+        "uniform mat4 uMvp;uniform mat4 uModel;uniform mat4 uLightViewProjection;"
+        "out vec3 vWorldPosition;out vec3 vWorldNormal;out vec4 vLightPosition;"
+        "void main(){vec4 world=uModel*vec4(aPosition,1.0);vWorldPosition=world.xyz;"
+        "vWorldNormal=normalize(mat3(transpose(inverse(uModel)))*aNormal);vLightPosition=uLightViewProjection*world;"
+        "gl_Position=uMvp*vec4(aPosition,1.0);}\n";
     static const char* fragmentSource=
-        "#version 300 es\n"
-        "precision highp float; in vec3 vWorldPosition; in vec3 vWorldNormal;\n"
-        "uniform vec3 uColor; uniform vec3 uCameraPosition;"
-        "uniform float uRoughness; uniform float uMetallic; out vec4 outColor;\n"
-        "const float PI=3.14159265359;\n"
-        "vec3 fresnelSchlick(float c,vec3 f0){return f0+(1.0-f0)*pow(clamp(1.0-c,0.0,1.0),5.0);}\n"
-        "float distributionGGX(vec3 N,vec3 H,float r){float a=r*r;float a2=a*a;"
-        "float n=max(dot(N,H),0.0);float d=n*n*(a2-1.0)+1.0;return a2/max(PI*d*d,0.0001);}\n"
-        "float geometrySchlick(float n,float r){float k=(r+1.0)*(r+1.0)/8.0;"
-        "return n/max(n*(1.0-k)+k,0.0001);}\n"
-        "vec3 envColor(vec3 d){float h=clamp(d.y*0.5+0.5,0.0,1.0);"
-        "vec3 sky=mix(vec3(0.28,0.42,0.58),vec3(0.62,0.78,0.96),pow(h,0.72));"
-        "vec3 ground=mix(vec3(0.18,0.20,0.22),vec3(0.48,0.52,0.56),clamp(d.y+1.0,0.0,1.0));"
-        "vec3 env=d.y>=0.0?sky:ground;vec3 sunDir=normalize(vec3(0.45,0.82,0.36));"
-        "float sun=pow(max(dot(normalize(d),sunDir),0.0),260.0);"
-        "return env+vec3(4.8,4.3,3.6)*sun;}\n"
-        "void main(){vec3 N=normalize(vWorldNormal);vec3 V=normalize(uCameraPosition-vWorldPosition);"
-        "vec3 L=normalize(vec3(0.45,0.82,0.36));vec3 H=normalize(V+L);"
-        "float r=clamp(uRoughness,0.045,1.0);float m=clamp(uMetallic,0.0,1.0);"
-        "float nl=max(dot(N,L),0.0);float nv=max(dot(N,V),0.001);"
-        "vec3 f0=mix(vec3(0.04),uColor,m);vec3 F=fresnelSchlick(max(dot(H,V),0.0),f0);"
-        "float D=distributionGGX(N,H,r);float G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
-        "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001);vec3 kd=(1.0-F)*(1.0-m);"
-        "vec3 direct=(kd*uColor/PI+spec)*vec3(2.7,2.55,2.35)*nl;"
-        "vec3 ambient=envColor(N)*uColor*(1.0-m)*0.46;"
-        "vec3 reflected=reflect(-V,N);vec3 envSpec=envColor(reflected)*fresnelSchlick(nv,f0)*(1.0-r*0.72);"
-        "vec3 color=direct+ambient+envSpec*0.32;color=color/(color+vec3(1.0));"
+        "#version 300 es\nprecision highp float;in vec3 vWorldPosition;in vec3 vWorldNormal;in vec4 vLightPosition;"
+        "uniform vec3 uColor;uniform vec3 uCameraPosition;uniform float uRoughness;uniform float uMetallic;"
+        "uniform sampler2D uShadowMap;uniform samplerCube uEnvironment;uniform int uShadowsEnabled;"
+        "out vec4 outColor;const float PI=3.14159265359;"
+        "vec3 fresnelSchlick(float c,vec3 f0){return f0+(1.0-f0)*pow(clamp(1.0-c,0.0,1.0),5.0);}"
+        "float distributionGGX(vec3 N,vec3 H,float r){float a=r*r,a2=a*a,n=max(dot(N,H),0.0);float d=n*n*(a2-1.0)+1.0;return a2/max(PI*d*d,0.0001);}"
+        "float geometrySchlick(float n,float r){float k=(r+1.0)*(r+1.0)/8.0;return n/max(n*(1.0-k)+k,0.0001);}"
+        "float shadowVisibility(vec3 N,vec3 L){if(uShadowsEnabled==0)return 1.0;vec3 p=vLightPosition.xyz/max(vLightPosition.w,0.0001);p=p*0.5+0.5;"
+        "if(p.z<0.0||p.z>1.0||p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0)return 1.0;"
+        "float bias=max(0.0018*(1.0-dot(N,L)),0.00045);vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float visible=0.0;"
+        "for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){float closest=texture(uShadowMap,p.xy+vec2(float(x),float(y))*texel).r;visible+=(p.z-bias<=closest)?1.0:0.0;}return visible/9.0;}"
+        "void main(){vec3 N=normalize(vWorldNormal),V=normalize(uCameraPosition-vWorldPosition),L=normalize(vec3(0.48,0.82,0.31)),H=normalize(V+L);"
+        "float r=clamp(uRoughness,0.045,1.0),m=clamp(uMetallic,0.0,1.0),nl=max(dot(N,L),0.0),nv=max(dot(N,V),0.001);"
+        "vec3 f0=mix(vec3(0.04),uColor,m),F=fresnelSchlick(max(dot(H,V),0.0),f0);"
+        "float D=distributionGGX(N,H,r),G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
+        "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001),kd=(1.0-F)*(1.0-m);"
+        "float visibility=shadowVisibility(N,L);vec3 direct=(kd*uColor/PI+spec)*vec3(3.0,2.85,2.6)*nl*mix(0.20,1.0,visibility);"
+        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*uColor*(1.0-m)*0.42;"
+        "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.78);"
+        "vec3 color=direct+diffuseEnv+envSpec*mix(0.52,1.45,m);color=color/(color+vec3(1.0));"
         "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
     program_=linkProgram(vertexSource,fragmentSource,error);
     if(!program_) return false;
@@ -234,6 +299,10 @@ bool GLES3Renderer::initialize(std::string* error) {
     roughnessLocation_=glGetUniformLocation(program_,"uRoughness");
     metallicLocation_=glGetUniformLocation(program_,"uMetallic");
     cameraLocation_=glGetUniformLocation(program_,"uCameraPosition");
+    lightViewProjectionLocation_=glGetUniformLocation(program_,"uLightViewProjection");
+    shadowMapLocation_=glGetUniformLocation(program_,"uShadowMap");
+    environmentMapLocation_=glGetUniformLocation(program_,"uEnvironment");
+    shadowsEnabledLocation_=glGetUniformLocation(program_,"uShadowsEnabled");
 
     const std::array<Mesh,4> sourceMeshes={
         MeshFactory::cube(),MeshFactory::sphere(),MeshFactory::plane(),MeshFactory::cylinder()
@@ -245,6 +314,8 @@ bool GLES3Renderer::initialize(std::string* error) {
         }
     }
 
+    if(!createEnvironmentMap(error)) { shutdown(); return false; }
+    if(!createShadowMap(error)) { shutdown(); return false; }
     static const char* uiVertex=
         "#version 300 es\n"
         "layout(location=0) in vec2 aPosition;layout(location=1) in vec4 aColor;"
@@ -302,58 +373,51 @@ void GLES3Renderer::resize(int width,int height) {
     projection_=Matrix4::perspective(1.04719755f,static_cast<float>(viewWidth)/static_cast<float>(viewHeight),0.1f,250.0f);
 }
 
-void GLES3Renderer::drawGroundAndGrid(const SceneDocument& scene) {
-    const Matrix4 view=scene.camera.viewMatrix();
-    const Vector3 target=scene.camera.target();
-    const Vector3 camera=scene.camera.position();
-    glUseProgram(program_);
-    glUniform3f(cameraLocation_,camera.x,camera.y,camera.z);
-    const Vector3 groundCenter{target.x,-1.0f,target.z};
-    const Matrix4 groundModel=Matrix4::translation(groundCenter)*Matrix4::scaling({500.0f,1.0f,500.0f});
-    const Matrix4 groundMvp=projection_*view*groundModel;
-    glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,groundMvp.data());
-    glUniformMatrix4fv(modelLocation_,1,GL_FALSE,groundModel.data());
-    glUniform3f(colorLocation_,0.69f,0.75f,0.79f);
-    glUniform1f(roughnessLocation_,0.96f);
-    glUniform1f(metallicLocation_,0.0f);
-    glBindVertexArray(meshes_[2].vao);
-    glDrawElements(GL_TRIANGLES,meshes_[2].indexCount,GL_UNSIGNED_INT,nullptr);
-    glBindVertexArray(0);
-    glUseProgram(0);
-
-    // Floating-origin grid: the visible 100-unit tile follows the camera target,
-    // so its edges never enter the view and the editor behaves like a flat infinite world.
-    std::vector<GridVertex> lines;
-    lines.reserve(1800U);
-    const float startX=std::floor(target.x)-200.0f;
-    const float startZ=std::floor(target.z)-200.0f;
-    const float endX=startX+400.0f;
-    const float endZ=startZ+400.0f;
-    for(int i=0;i<=400;++i) {
-        const float x=startX+static_cast<float>(i);
-        const float z=startZ+static_cast<float>(i);
-        const bool xAxis=std::abs(x)<0.5f;
-        const bool zAxis=std::abs(z)<0.5f;
-        const std::array<float,3> xColor=xAxis?std::array<float,3>{0.90f,0.33f,0.30f}:
-                                                   std::array<float,3>{0.48f,0.55f,0.60f};
-        const std::array<float,3> zColor=zAxis?std::array<float,3>{0.28f,0.47f,0.92f}:
-                                                   std::array<float,3>{0.48f,0.55f,0.60f};
-        lines.push_back({x,-0.988f,startZ,xColor[0],xColor[1],xColor[2]});
-        lines.push_back({x,-0.988f,endZ,xColor[0],xColor[1],xColor[2]});
-        lines.push_back({startX,-0.988f,z,zColor[0],zColor[1],zColor[2]});
-        lines.push_back({endX,-0.988f,z,zColor[0],zColor[1],zColor[2]});
-    }
-    glUseProgram(gridProgram_);
-    const Matrix4 vp=projection_*view;
-    glUniformMatrix4fv(gridViewProjectionLocation_,1,GL_FALSE,vp.data());
-    glBindVertexArray(gridVertexArray_);
-    glBindBuffer(GL_ARRAY_BUFFER,gridVertexBuffer_);
-    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(lines.size()*sizeof(GridVertex)),
-                 lines.data(),GL_STREAM_DRAW);
-    glLineWidth(1.0f);
-    glDrawArrays(GL_LINES,0,static_cast<GLsizei>(lines.size()));
-    glBindVertexArray(0);
-    glUseProgram(0);
+void GLES3Renderer::drawGround(const SceneDocument& scene) {
+    const Matrix4 model=Matrix4::translation({scene.camera.target().x,-1.0f,scene.camera.target().z})*Matrix4::scaling({500.0f,1.0f,500.0f});
+    const Matrix4 mvp=projection_*scene.camera.viewMatrix()*model,light=lightVP(scene);
+    glUseProgram(program_);glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());
+    glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
+    glUniformMatrix4fv(lightViewProjectionLocation_,1,GL_FALSE,light.data());
+    glUniform3f(cameraLocation_,scene.camera.position().x,scene.camera.position().y,scene.camera.position().z);
+    glUniform3f(colorLocation_,0.56f,0.62f,0.67f);glUniform1f(roughnessLocation_,0.28f);glUniform1f(metallicLocation_,0.18f);
+    glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,shadowTexture_);glUniform1i(shadowMapLocation_,0);
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);glUniform1i(environmentMapLocation_,1);
+    glBindVertexArray(meshes_[2].vao);glDrawElements(GL_TRIANGLES,meshes_[2].indexCount,GL_UNSIGNED_INT,nullptr);
+    glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);
+}
+void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeconds) {
+    if(!shadowsReady_||!shadowFramebuffer_)return;
+    const Matrix4 light=lightVP(scene);glBindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer_);
+    glViewport(0,0,shadowResolution_,shadowResolution_);glClearDepthf(1.0f);glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(2.0f,4.0f);
+    glUseProgram(shadowProgram_);glUniformMatrix4fv(shadowViewProjectionLocation_,1,GL_FALSE,light.data());
+    const auto render=[&](const SceneObjectSpec& o){const std::size_t i=static_cast<std::size_t>(o.type);if(i>=meshes_.size()||!meshes_[i].vao)return;
+        const Matrix4 model=modelFor(o,elapsedSeconds);glUniformMatrix4fv(shadowModelLocation_,1,GL_FALSE,model.data());
+        glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
+    if(!scene.objects.empty())for(const auto& o:scene.objects)render(o);else for(const auto& o:scene.cubes)render(o);
+    glBindVertexArray(0);glUseProgram(0);glDisable(GL_POLYGON_OFFSET_FILL);glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
+    glViewport(0,0,width_,height_);glClearColor(0.58f,0.72f,0.86f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    renderShadowMap(scene,elapsedSeconds);
+    const int viewX=leftPanelWidth(),viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
+    const int viewHeight=std::max(1,height_-viewportTop());glViewport(viewX,0,viewWidth,viewHeight);glEnable(GL_DEPTH_TEST);
+    const Matrix4 view=scene.camera.viewMatrix();drawGround(scene);glUseProgram(program_);
+    glUniform3f(cameraLocation_,scene.camera.position().x,scene.camera.position().y,scene.camera.position().z);
+    const Matrix4 light=lightVP(scene);glUniformMatrix4fv(lightViewProjectionLocation_,1,GL_FALSE,light.data());
+    glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,shadowTexture_);glUniform1i(shadowMapLocation_,0);
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);glUniform1i(environmentMapLocation_,1);
+    const auto drawObject=[&](const SceneObjectSpec& o){const std::size_t i=static_cast<std::size_t>(o.type);if(i>=meshes_.size()||!meshes_[i].vao)return;
+        const Matrix4 model=modelFor(o,elapsedSeconds),mvp=projection_*view*model;
+        glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
+        glUniform3f(colorLocation_,o.material.baseColor.x,o.material.baseColor.y,o.material.baseColor.z);
+        glUniform1f(roughnessLocation_,o.material.roughness);glUniform1f(metallicLocation_,o.material.metallic);
+        glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
+    if(!scene.objects.empty())for(const auto& o:scene.objects)drawObject(o);else for(const auto& o:scene.cubes)drawObject(o);
+    glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
 }
 
 void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
@@ -445,9 +509,10 @@ Vector3 GLES3Renderer::screenToGround(const SceneDocument& scene,float x,float y
 }
 
 int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
-    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-150)) {
-        if(x>=static_cast<float>(width_-78)) return 1; // SAVE
-        return 2; // MOVE
+    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-204)) {
+        if(x<static_cast<float>(width_-137))return 2;
+        if(x<static_cast<float>(width_-70))return 1;
+        return 3;
     }
     if(y<static_cast<float>(toolbarHeight())) return -1;
     if(x<static_cast<float>(leftPanelWidth())) {
@@ -501,11 +566,12 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
 }
 
 void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
-                                 bool moveMode,bool draggingPrimitive,int primitiveType,
+                                 bool moveMode,bool running,bool draggingPrimitive,int primitiveType,
                                  float pointerX,float pointerY) {
     if(!uiProgram_||!uiVertexArray_) return;
     const SceneObjectSpec* selected=(selectedIndex>=0&&selectedIndex<static_cast<int>(scene.objects.size()))
         ?&scene.objects[static_cast<std::size_t>(selectedIndex)]:nullptr;
+    if(selected)drawTransformGizmo(scene,selectedIndex,activeAxis);
     std::vector<UiVertex> v;
     v.reserve(18000);
     const float left=static_cast<float>(leftPanelWidth());
@@ -516,11 +582,12 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     addRect(v,0,0,static_cast<float>(width_),42.0f,0.075f,0.090f,0.12f,1.0f,width_,height_);
     addText(v,"KIX",12.0f,14.0f,1.8f,0.42f,0.78f,1.0f,width_,height_);
     addText(v,"3D WORLD EDITOR",52.0f,15.0f,1.1f,0.86f,0.91f,0.98f,width_,height_);
-    addRect(v,static_cast<float>(width_-150),6.0f,66.0f,29.0f,
-            moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
-    addText(v,"MOVE",static_cast<float>(width_-137),17.0f,1.1f,1,1,1,width_,height_);
-    addRect(v,static_cast<float>(width_-78),6.0f,70.0f,29.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
-    addText(v,"SAVE",static_cast<float>(width_-64),17.0f,1.1f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-204),6.0f,62.0f,29.0f,moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
+    addText(v,"MOVE",static_cast<float>(width_-194),17.0f,1.0f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-137),6.0f,62.0f,29.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
+    addText(v,"SAVE",static_cast<float>(width_-127),17.0f,1.0f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-70),6.0f,62.0f,29.0f,running?0.48f:0.16f,running?0.18f:0.40f,running?0.12f:0.28f,1.0f,width_,height_);
+    addText(v,running?"STOP":"RUN",static_cast<float>(width_-58),17.0f,1.0f,1,1,1,width_,height_);
 
     // Left asset dock and scene hierarchy.
     addRect(v,0.0f,42.0f,left,static_cast<float>(height_-42),0.070f,0.085f,0.11f,0.99f,width_,height_);
@@ -597,22 +664,14 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         addText(v,"DRAG FROM ASSETS",right+12.0f,132.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
     }
 
-    // Selected object's nearby XYZ readout and a compact screen-space transform gizmo.
+    // Coordinates stay near selection; axis arrows are real world-space lines.
     if(selected) {
-        const Vector3 pos=selected->position;
-        float sx=0.0f,sy=0.0f;
+        const Vector3 pos=selected->position;float sx=0,sy=0;
         if(worldToScreen(scene,pos,sx,sy)) {
-            addRect(v,sx+9.0f,sy-33.0f,116.0f,27.0f,0.025f,0.045f,0.065f,0.88f,width_,height_);
-            char xyz[112]{};
-            std::snprintf(xyz,sizeof(xyz),"X%.1f Y%.1f Z%.1f",
-                          static_cast<double>(pos.x),static_cast<double>(pos.y),static_cast<double>(pos.z));
-            addText(v,xyz,sx+14.0f,sy-24.0f,0.9f,1.0f,1.0f,1.0f,width_,height_);
-            addRect(v,sx,sy-2.0f,45.0f,3.0f,0.95f,0.30f,0.25f,1.0f,width_,height_);
-            addRect(v,sx-1.0f,sy-42.0f,3.0f,42.0f,0.25f,0.86f,0.42f,1.0f,width_,height_);
-            addRect(v,sx,sy,34.0f,3.0f,0.35f,0.58f,1.0f,1.0f,width_,height_);
-            addText(v,"X",sx+47.0f,sy-5.0f,1.0f,1.0f,0.32f,0.28f,width_,height_);
-            addText(v,"Y",sx-4.0f,sy-52.0f,1.0f,0.28f,0.95f,0.46f,width_,height_);
-            addText(v,"Z",sx+36.0f,sy+5.0f,1.0f,0.42f,0.65f,1.0f,width_,height_);
+            addRect(v,sx+12.0f,sy-34.0f,116.0f,27.0f,0.025f,0.045f,0.065f,0.88f,width_,height_);
+            char xyz[112]{};std::snprintf(xyz,sizeof(xyz),"X%.1f Y%.1f Z%.1f",
+                static_cast<double>(pos.x),static_cast<double>(pos.y),static_cast<double>(pos.z));
+            addText(v,xyz,sx+17.0f,sy-25.0f,0.9f,1,1,1,width_,height_);
         }
     }
     if(draggingPrimitive) {
@@ -637,8 +696,56 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     glEnable(GL_DEPTH_TEST);
 }
 
+void GLES3Renderer::drawTransformGizmo(const SceneDocument& scene,int selectedIndex,int activeAxis) {
+    if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size())||!gridProgram_)return;
+    const Vector3 origin=scene.objects[static_cast<std::size_t>(selectedIndex)].position;
+    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.18f,1.15f,2.25f);
+    const std::array<Vector3,3> dirs={Vector3{1,0,0},Vector3{0,1,0},Vector3{0,0,1}};
+    const std::array<std::array<float,3>,3> colors={std::array<float,3>{0.98f,0.18f,0.16f},
+        std::array<float,3>{0.16f,0.92f,0.28f},std::array<float,3>{0.18f,0.48f,1.0f}};
+    std::vector<GridVertex> data;data.reserve(18);
+    for(int axis=0;axis<3;++axis){const Vector3 d=dirs[static_cast<std::size_t>(axis)],tip=origin+d*len;
+        const Vector3 side=(axis==1?Vector3{1,0,0}:Vector3{0,1,0})*(len*0.10f),back=d*(len*0.20f);
+        auto color=colors[static_cast<std::size_t>(axis)];if(activeAxis==axis)color={1.0f,1.0f,0.78f};
+        const auto add=[&](const Vector3& p){data.push_back({p.x,p.y,p.z,color[0],color[1],color[2]});};
+        add(origin);add(tip);add(tip);add(tip-back+side);add(tip);add(tip-back-side);}
+    glViewport(leftPanelWidth(),0,std::max(1,width_-leftPanelWidth()-rightPanelWidth()),std::max(1,height_-viewportTop()));
+    glEnable(GL_DEPTH_TEST);glUseProgram(gridProgram_);const Matrix4 vp=projection_*scene.camera.viewMatrix();
+    glUniformMatrix4fv(gridViewProjectionLocation_,1,GL_FALSE,vp.data());glBindVertexArray(gridVertexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER,gridVertexBuffer_);glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(data.size()*sizeof(GridVertex)),data.data(),GL_STREAM_DRAW);
+    glLineWidth(3.0f);glDrawArrays(GL_LINES,0,static_cast<GLsizei>(data.size()));
+    glBindVertexArray(0);glUseProgram(0);glViewport(0,0,width_,height_);
+}
+int GLES3Renderer::pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept {
+    if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size()))return -1;
+    const Vector3 origin=scene.objects[static_cast<std::size_t>(selectedIndex)].position;
+    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.18f,1.15f,2.25f);
+    float sx=0,sy=0;if(!worldToScreen(scene,origin,sx,sy))return -1;
+    const std::array<Vector3,3> dirs={Vector3{1,0,0},Vector3{0,1,0},Vector3{0,0,1}};
+    float best=25.0f;int hit=-1;
+    for(int axis=0;axis<3;++axis){float ex=0,ey=0;if(!worldToScreen(scene,origin+dirs[static_cast<std::size_t>(axis)]*len,ex,ey))continue;
+        const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;if(den<1.0f)continue;
+        const float t=std::clamp(((x-sx)*vx+(y-sy)*vy)/den,0.0f,1.0f),dx=x-(sx+t*vx),dy=y-(sy+t*vy);
+        const float dist=std::sqrt(dx*dx+dy*dy);if(dist<best){best=dist;hit=axis;}}
+    return hit;
+}
+void GLES3Renderer::dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,int axis,float px,float py,float x,float y) const noexcept {
+    if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size())||axis<0||axis>2)return;
+    auto& object=scene.objects[static_cast<std::size_t>(selectedIndex)];
+    const Vector3 direction=axis==0?Vector3{1,0,0}:(axis==1?Vector3{0,1,0}:Vector3{0,0,1});
+    float sx=0,sy=0,ex=0,ey=0;if(!worldToScreen(scene,object.position,sx,sy)||!worldToScreen(scene,object.position+direction,ex,ey))return;
+    const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;if(den<0.25f)return;
+    const float amount=std::clamp(((x-px)*vx+(y-py)*vy)/den,-2.0f,2.0f);object.position+=direction*amount;
+}
+
 void GLES3Renderer::shutdown() noexcept {
     for(auto& mesh:meshes_) shutdownMesh(mesh);
+    if(shadowTexture_)glDeleteTextures(1,&shadowTexture_);
+    if(shadowFramebuffer_)glDeleteFramebuffers(1,&shadowFramebuffer_);
+    if(environmentCube_)glDeleteTextures(1,&environmentCube_);
+    if(shadowProgram_)glDeleteProgram(shadowProgram_);
+    shadowTexture_=shadowFramebuffer_=environmentCube_=shadowProgram_=0;
+    shadowsReady_=false;
     if(gridVertexBuffer_) glDeleteBuffers(1,&gridVertexBuffer_);
     if(gridVertexArray_) glDeleteVertexArrays(1,&gridVertexArray_);
     if(gridProgram_) glDeleteProgram(gridProgram_);
@@ -651,6 +758,8 @@ void GLES3Renderer::shutdown() noexcept {
     mvpLocation_=modelLocation_=colorLocation_=-1;
     roughnessLocation_=metallicLocation_=cameraLocation_=-1;
     gridViewProjectionLocation_=-1;
+    shadowModelLocation_=shadowViewProjectionLocation_=lightViewProjectionLocation_=-1;
+    shadowMapLocation_=environmentMapLocation_=shadowsEnabledLocation_=-1;
 }
 
 } // namespace kix

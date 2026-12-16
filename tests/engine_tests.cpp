@@ -1,4 +1,5 @@
 #include <kix/Kix.hpp>
+#include <kix/physics/PhysicsWorld.hpp>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -142,9 +143,30 @@ void testAdvancedKixScript() {
     CHECK(kix::KixScript::parse(saved,restored,&error));
     CHECK(restored.objects.size()==scene.objects.size());
     CHECK(restored.objects[0].name=="Animated Ball");
+    CHECK(near(restored.objects[0].scale.x,scene.objects[0].scale.x));
+    CHECK(near(restored.objects[0].rotationDegrees.z,scene.objects[0].rotationDegrees.z));
+    CHECK(near(restored.objects[0].material.baseColor.y,scene.objects[0].material.baseColor.y));
+    CHECK(near(restored.objects[0].material.metallic,scene.objects[0].material.metallic));
     CHECK(near(restored.objects[0].movePerSecond.y,0.5f));
     CHECK(near(restored.camera.position().y,4.0f));
 }
+void testGravityPhysics() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec falling;
+    falling.name="Falling Cube";falling.position={0.0f,4.0f,0.0f};
+    scene.objects.push_back(falling);
+    kix::SceneObjectSpec plane;
+    plane.type=kix::PrimitiveType::Plane;plane.position={0.0f,-1.0f,0.0f};
+    scene.objects.push_back(plane);
+    std::vector<kix::Vector3> velocities;
+    kix::PhysicsWorld::step(scene,velocities,0.5f,-1.0f);
+    CHECK(velocities.size()==2U);CHECK(scene.objects[0].position.y<4.0f);
+    for(int i=0;i<240;++i)kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-1.0f);
+    CHECK(scene.objects[0].position.y>=0.999f);
+    CHECK(near(velocities[0].y,0.0f,1.0e-3f));
+    CHECK(near(scene.objects[1].position.y,-1.0f));
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -158,7 +180,7 @@ void testInvalidArguments() {
 }
 int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
-    testKixScript(); testAdvancedKixScript(); testInvalidArguments();
+    testKixScript(); testAdvancedKixScript(); testGravityPhysics(); testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";
     return 0;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(KixEngine VERSION 0.5.0 LANGUAGES C CXX)
+project(KixEngine VERSION 0.6.0 LANGUAGES C CXX)
 
 option(KIX_BUILD_TESTS "Build Kix Engine tests" ON)
 option(KIX_BUILD_EXAMPLES "Build Kix Engine examples" ON)
@@ -9,6 +9,7 @@ add_library(kix_core STATIC
     src/kix/core/Engine.cpp
     src/kix/core/Node.cpp
     src/kix/core/Scene.cpp
+    src/kix/physics/PhysicsWorld.cpp
     src/kix/script/KixScript.cpp
     src/kix/render/Mesh.cpp
 )
