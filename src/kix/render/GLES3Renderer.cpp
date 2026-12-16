@@ -690,7 +690,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     addText(v,running?"STOP":"RUN",static_cast<float>(width_-65),21.0f,1.05f,1,1,1,width_,height_);
 
     // Left asset dock and scene hierarchy.
-    addRect(v,0.0f,42.0f,left,static_cast<float>(height_-42),0.070f,0.085f,0.11f,0.99f,width_,height_);
+    addRect(v,0.0f,50.0f,left,static_cast<float>(height_-50),0.070f,0.085f,0.11f,0.99f,width_,height_);
     addText(v,"ASSETS",10.0f,55.0f,1.15f,0.58f,0.80f,0.98f,width_,height_);
     const float tileW=(left-22.0f)/2.0f;
     const std::array<std::string,4> assetNames={"CUBE","SPHERE","PLANE","CYLINDER"};
@@ -717,8 +717,8 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     addText(v,"RENAME SELECTED",12.0f,static_cast<float>(height_-30),0.82f,0.95f,0.96f,1.0f,width_,height_);
 
     // Right Inspector dock.
-    addRect(v,right,42.0f,rightW,static_cast<float>(height_-42),0.075f,0.09f,0.12f,0.99f,width_,height_);
-    addRect(v,right,42.0f,rightW,1.0f,0.22f,0.28f,0.34f,1.0f,width_,height_);
+    addRect(v,right,50.0f,rightW,static_cast<float>(height_-50),0.075f,0.09f,0.12f,0.99f,width_,height_);
+    addRect(v,right,50.0f,rightW,1.0f,0.22f,0.28f,0.34f,1.0f,width_,height_);
     addText(v,"INSPECTOR",right+10.0f,55.0f,1.1f,0.58f,0.80f,0.98f,width_,height_);
     if(selected) {
         addRect(v,right+8.0f,76.0f,rightW-16.0f,25.0f,0.12f,0.15f,0.20f,1.0f,width_,height_);
