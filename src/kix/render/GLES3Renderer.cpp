@@ -783,7 +783,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         addText(v,"DRAG FROM ASSETS",right+12.0f,139.0f,0.98f,0.78f,0.85f,0.92f,width_,height_);
     }
             addRect(v,right+8.0f,598.0f,rightW-16.0f,32.0f,0.15f,0.20f,0.27f,1.0f,width_,height_);
-        const std::string textureLabel=selected->textureName.empty()?"TEXTURE NONE":std::string("TEXTURE ")+upper(selected->textureName);
+        const std::string textureLabel=!selected?"TEXTURE SELECT OBJECT":(selected->textureName.empty()?"TEXTURE NONE":std::string("TEXTURE ")+upper(selected->textureName));
         addText(v,textureLabel,right+13.0f,608.0f,0.92f,1.0f,1.0f,1.0f,width_,height_);
 
     addRect(v,right+8.0f,638.0f,rightW-16.0f,32.0f,0.15f,0.20f,0.27f,1.0f,width_,height_);
