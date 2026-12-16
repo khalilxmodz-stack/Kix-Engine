@@ -19,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <kix/render/GLES3Renderer.hpp>
 #include <kix/physics/PhysicsWorld.hpp>
@@ -28,6 +29,7 @@
 #define KIX_LOG_TAG "KixEngine"
 #define KIX_LOGE(...) __android_log_print(ANDROID_LOG_ERROR,KIX_LOG_TAG,__VA_ARGS__)
 #define KIX_LOGI(...) __android_log_print(ANDROID_LOG_INFO,KIX_LOG_TAG,__VA_ARGS__)
+#define KIX_LOGW(...) __android_log_print(ANDROID_LOG_WARN,KIX_LOG_TAG,__VA_ARGS__)
 
 namespace {
 struct AppState {
