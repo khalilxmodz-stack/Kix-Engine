@@ -780,7 +780,8 @@ int GLES3Renderer::pickGizmoAxis(const SceneDocument& scene,int selectedIndex,fl
         if(!worldToScreen(scene,origin+dirs[static_cast<std::size_t>(axis)]*len,ex,ey)) continue;
         const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;
         if(den<1.0f) continue;
-        const float t=std::clamp(((x-sx)*vx+(y-sy)*vy)/den,0.0f,1.0f);
+        // Ignore the first segment next to the object origin to avoid accidental drags.
+        const float t=std::clamp(((x-sx)*vx+(y-sy)*vy)/den,0.16f,1.0f);
         const float dx=x-(sx+t*vx),dy=y-(sy+t*vy);
         const float lineDistance=std::sqrt(dx*dx+dy*dy);
         const float tipDx=x-ex,tipDy=y-ey;
