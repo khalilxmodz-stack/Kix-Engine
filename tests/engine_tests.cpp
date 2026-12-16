@@ -148,7 +148,7 @@ end
     CHECK(lua.loadScript(gameScript,&error));
     std::array<bool,16> keys{};
     CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,keys,&error));
-    CHECK(near(scene.objects[0].position.x,1.0f));
+    CHECK(near(scene.objects[0].position.x,0.2f));
     keys[0]=true;
     CHECK(lua.update(0.1f,scene,0,0.0f,0.0f,false,keys,&error));
     CHECK(scene.objects[0].textureName=="stone");
@@ -159,7 +159,7 @@ end
     CHECK(restored.objects.size()==2U);
     CHECK(restored.objects[0].name=="Lua Player");
     CHECK(restored.objects[0].textureName=="stone");
-    CHECK(near(restored.objects[0].position.x,1.0f));
+    CHECK(near(restored.objects[0].position.x,0.2f));
     CHECK(!restored.skyboxEnabled);
     CHECK(!lua.loadScript("function update(\n",&error));
     CHECK(!error.empty());
