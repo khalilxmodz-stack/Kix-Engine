@@ -1,26 +1,32 @@
-# KixScript 0.5 - an infinite grid world with movable objects.
+# KixScript 0.7 - clean editor floor, larger primitives and touch key map.
 scene "Kix Creator World"
-camera_position 0 4.2 12
-camera_target 0 0 0
+camera_position 0 3.9 10.0
+camera_target 0 0.35 0
 
 cube "Blue Cube"
-position -1.4 0 0
+position -1.5 0.9 0
 rotation 18 25 0
-scale 1.12 1.12 1.12
+scale 1.55 1.55 1.55
 color 0.22 0.62 0.96
 material 0.32 0.08
 end
 
 sphere "Reflection Sphere"
-position 1.1 0 0
-scale 1.10 1.10 1.10
+position 1.1 0.95 0
+scale 1.55 1.55 1.55
 color 0.84 0.88 0.96
 material 0.12 0.82
 end
 
 cylinder "Orange Cylinder"
-position 3.4 0 0
-scale 0.78 1.15 0.78
+position 3.4 1.1 0
+scale 1.05 1.6 1.05
 color 0.96 0.48 0.16
 material 0.42 0.18
 end
+
+input_script
+move_force = 0.04
+if key.map(KEY_W):
+    z -= move_force
+end_input_script
