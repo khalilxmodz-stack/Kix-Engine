@@ -62,7 +62,7 @@ void writeVector(std::ostringstream& out,const char* command,const Vector3& v) {
 
 bool KixScript::parse(const std::string& source,SceneDocument& output,std::string* error) {
     SceneDocument parsed;
-    bool haveScene=false,inObject=false;
+    bool haveScene=false,inObject=false,inInputScript=false;
     SceneObjectSpec current;
     std::istringstream input(source);
     std::string line;
@@ -74,6 +74,15 @@ bool KixScript::parse(const std::string& source,SceneDocument& output,std::strin
 
     while(std::getline(input,line)) {
         ++lineNumber;
+        if(inInputScript) {
+            std::string marker=line;
+            const auto first=marker.find_first_not_of(" \t\r");
+            const auto last=marker.find_last_not_of(" \t\r");
+            marker=(first==std::string::npos)?std::string{}:marker.substr(first,last-first+1);
+            if(marker=="end_input_script") inInputScript=false;
+            else { parsed.inputScript+=line; parsed.inputScript.push_back('\n'); }
+            continue;
+        }
         std::vector<std::string> t; std::string reason;
         if(!tokenize(line,t,reason)) return fail(reason);
         if(t.empty()) continue;
@@ -82,6 +91,18 @@ bool KixScript::parse(const std::string& source,SceneDocument& output,std::strin
         if(command=="scene") {
             if(haveScene||inObject||t.size()!=2) return fail("use scene <name> once, before objects");
             parsed.name=t[1]; haveScene=true;
+        } else if(command=="input_script") {
+            if(!haveScene||inObject||t.size()!=1) return fail("input_script belongs at scene level");
+            inInputScript=true;
+        } else if(command=="keymap") {
+            if(!haveScene||inObject||t.size()!=5) return fail("use keymap <slot 0-15> <KEY_NAME> <x> <y>");
+            char* end=nullptr;
+            const long slot=std::strtol(t[1].c_str(),&end,10);
+            float x=0.0f,y=0.0f;
+            if(end==t[1].c_str()||*end!='\0'||slot<0||slot>=16||
+               !number(t[3],x)||!number(t[4],y)||x<0.0f||x>1.0f||y<0.0f||y>1.0f)
+                return fail("keymap slot or normalized position is invalid");
+            parsed.keyMap[static_cast<std::size_t>(slot)]={t[2],x,y};
         } else if(command=="camera_position"||command=="camera_target") {
             if(!haveScene||inObject) return fail("camera settings belong between scene and objects");
             Vector3 value;
@@ -130,10 +151,15 @@ bool KixScript::parse(const std::string& source,SceneDocument& output,std::strin
             } else if(command=="spin") {
                 if(t.size()!=2||(t[1]!="true"&&t[1]!="false")) return fail("spin must be true or false");
                 current.spin=t[1]=="true";
+            } else if(command=="collision") {
+                if(t.size()!=2||(t[1]!="true"&&t[1]!="false"))
+                    return fail("collision must be true or false");
+                current.collisionEnabled=t[1]=="true";
             } else return fail("unknown command: "+command);
         }
     }
     if(!haveScene) return fail("scene declaration is missing");
+    if(inInputScript) return fail("input_script is missing end_input_script");
     if(inObject) return fail("object is missing end");
     if(parsed.objects.empty()) return fail("add at least one shape");
     output=std::move(parsed);
@@ -148,6 +174,13 @@ std::string KixScript::serialize(const SceneDocument& scene) {
     out<<"scene "<<quote(scene.name)<<"\n";
     writeVector(out,"camera_position",scene.camera.position());
     writeVector(out,"camera_target",scene.camera.target());
+    for(std::size_t i=0;i<scene.keyMap.size();++i) {
+        const auto& key=scene.keyMap[i];
+        out<<"keymap "<<i<<' '<<key.keyName<<' '<<key.x<<' '<<key.y<<'\n';
+    }
+    if(!scene.inputScript.empty())
+        out<<"input_script\n"<<scene.inputScript
+           <<(scene.inputScript.back()=='\n'?"":"\n")<<"end_input_script\n";
     const auto& objects=scene.objects;
     if(objects.empty()) {
         for(const auto& object:scene.cubes) {
@@ -159,7 +192,8 @@ std::string KixScript::serialize(const SceneDocument& scene) {
             out<<"material "<<object.material.roughness<<' '<<object.material.metallic<<'\n';
             writeVector(out,"move",object.movePerSecond);
             writeVector(out,"rotate_speed",object.rotatePerSecondDegrees);
-            out<<"spin "<<(object.spin?"true":"false")<<"\nend\n";
+            out<<"spin "<<(object.spin?"true":"false")<<"\n";
+            out<<"collision "<<(object.collisionEnabled?"true":"false")<<"\nend\n";
         }
     } else {
         for(const auto& object:objects) {
@@ -175,6 +209,76 @@ std::string KixScript::serialize(const SceneDocument& scene) {
         }
     }
     return out.str();
+}
+
+
+void KixScript::runInputScript(SceneDocument& scene,int selectedIndex,
+                               const std::array<bool,16>& pressed,
+                               std::unordered_map<std::string,float>& variables) {
+    if(scene.inputScript.empty()||selectedIndex<0||
+       selectedIndex>=static_cast<int>(scene.objects.size())) return;
+    auto& object=scene.objects[static_cast<std::size_t>(selectedIndex)];
+    const auto trim=[](const std::string& value) {
+        const auto first=value.find_first_not_of(" \t\r");
+        if(first==std::string::npos) return std::string{};
+        const auto last=value.find_last_not_of(" \t\r");
+        return value.substr(first,last-first+1);
+    };
+    const auto valueOf=[&](const std::string& expression,float& value) {
+        const std::string token=trim(expression);
+        if(number(token,value)) return true;
+        const auto found=variables.find(token);
+        if(found==variables.end()) return false;
+        value=found->second;
+        return std::isfinite(value);
+    };
+    std::istringstream input(scene.inputScript);
+    std::string line;
+    bool conditional=false,condition=false;
+    std::size_t conditionIndent=0;
+    while(std::getline(input,line)) {
+        std::size_t indent=0;
+        while(indent<line.size()&&(line[indent]==' '||line[indent]=='\t')) ++indent;
+        const std::string statement=trim(line);
+        if(statement.empty()||statement[0]=='#') continue;
+        if(statement.rfind("if key.map(",0)==0&&statement.back()==':') {
+            const auto close=statement.find(')',11);
+            if(close==std::string::npos) { conditional=false; condition=false; continue; }
+            const std::string keyName=trim(statement.substr(11,close-11));
+            condition=false;
+            for(std::size_t key=0;key<scene.keyMap.size();++key)
+                if(pressed[key]&&scene.keyMap[key].keyName==keyName) { condition=true; break; }
+            conditional=true;
+            conditionIndent=indent;
+            continue;
+        }
+        if(statement=="end_if") { conditional=false; condition=false; continue; }
+        if(conditional&&indent<=conditionIndent) { conditional=false; condition=true; }
+        if(conditional&&!condition) continue;
+        std::size_t opPos=statement.find("+=");
+        std::string op="+=";
+        if(opPos==std::string::npos) { opPos=statement.find("-="); op="-="; }
+        if(opPos==std::string::npos) { opPos=statement.find('='); op="="; }
+        if(opPos==std::string::npos) continue;
+        const std::string target=trim(statement.substr(0,opPos));
+        const std::string expression=trim(statement.substr(opPos+op.size()));
+        float amount=0.0f;
+        if(target.empty()||!valueOf(expression,amount)) continue;
+        float* component=nullptr;
+        if(target=="x") component=&object.position.x;
+        else if(target=="y") component=&object.position.y;
+        else if(target=="z") component=&object.position.z;
+        if(component) {
+            if(op=="+=") *component+=amount;
+            else if(op=="-=") *component-=amount;
+            else *component=amount;
+        } else {
+            float& variable=variables[target];
+            if(op=="+=") variable+=amount;
+            else if(op=="-=") variable-=amount;
+            else variable=amount;
+        }
+    }
 }
 
 } // namespace kix
