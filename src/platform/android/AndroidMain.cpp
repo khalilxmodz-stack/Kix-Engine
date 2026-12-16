@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
+#include <array>
+#include <unordered_map>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -32,6 +34,15 @@ struct AppState {
     bool rendererReady{false};
     bool moveMode{false};
     bool running{false};
+    bool keyMapMode{false};
+    bool colorPaletteMode{false};
+    int selectedKeyMapButton{0};
+    int draggingKeyMapButton{-1};
+    int pendingKeyMapLetter{-1};
+    int activeVirtualButton{-1};
+    std::array<bool,16> virtualButtonDown{};
+    std::array<bool,16> hardwareButtonDown{};
+    std::unordered_map<std::string,float> scriptVariables;
     int draggingAxis{-1};
     float lastFrameTime{0.0f};
     std::vector<kix::Vector3> velocities;
@@ -104,6 +115,17 @@ void selectObject(AppState& state,int index) {
     if(index>=0&&index<static_cast<int>(state.scene.objects.size()))
         state.selectedIndex=index;
 }
+std::string keyNameForAndroidCode(int keyCode) {
+    if(keyCode>=AKEYCODE_A&&keyCode<=AKEYCODE_Z)
+        return std::string("KEY_")+static_cast<char>('A'+(keyCode-AKEYCODE_A));
+    if(keyCode==AKEYCODE_SPACE) return "KEY_SPACE";
+    if(keyCode==AKEYCODE_ENTER) return "KEY_ENTER";
+    if(keyCode==AKEYCODE_DPAD_UP) return "KEY_UP";
+    if(keyCode==AKEYCODE_DPAD_DOWN) return "KEY_DOWN";
+    if(keyCode==AKEYCODE_DPAD_LEFT) return "KEY_LEFT";
+    if(keyCode==AKEYCODE_DPAD_RIGHT) return "KEY_RIGHT";
+    return {};
+}
 char keyToAscii(int keyCode,int metaState) {
     const bool shift=(metaState&AMETA_SHIFT_ON)!=0;
     if(keyCode>=AKEYCODE_A&&keyCode<=AKEYCODE_Z) {
@@ -121,7 +143,7 @@ char keyToAscii(int keyCode,int metaState) {
 }
 void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position) {
     kix::SceneObjectSpec object;
-    object.scale={1.15f,1.15f,1.15f};
+    object.scale={1.65f,1.65f,1.65f};
     object.type=static_cast<kix::PrimitiveType>(std::clamp(primitiveType,0,3));
     const std::size_t number=state.scene.objects.size()+1U;
     const char* baseName=primitiveType==1?"Sphere":(primitiveType==2?"Plane":
@@ -129,12 +151,14 @@ void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position
     object.name=std::string(baseName)+" "+std::to_string(number);
     object.position=position;
     if(object.type==kix::PrimitiveType::Plane) {
-        object.scale={1.5f,1.0f,1.5f};
+        object.scale={2.25f,1.0f,2.25f};
         object.material.baseColor={0.27f,0.57f,0.36f};
     } else if(object.type==kix::PrimitiveType::Sphere) {
+        object.scale={1.60f,1.60f,1.60f};
         object.material.baseColor={0.30f,0.68f,0.98f};
         object.material.roughness=0.24f;
     } else if(object.type==kix::PrimitiveType::Cylinder) {
+        object.scale={1.10f,1.70f,1.10f};
         object.material.baseColor={0.96f,0.56f,0.20f};
     } else {
         object.material.baseColor={0.95f,0.35f,0.31f};
@@ -217,9 +241,40 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
     }
     if(action==3) {
         state.running=!state.running;
+        if(state.running) state.keyMapMode=false;
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
+        return;
+    }
+    if(action==4) {
+        state.keyMapMode=!state.keyMapMode;
+        state.colorPaletteMode=false;
+        if(state.keyMapMode&&state.selectedKeyMapButton<0) state.selectedKeyMapButton=0;
+        saveScene(state);
+        return;
+    }
+    if(action==160) {
+        if(auto* object=selectedObject(state)) {
+            object->collisionEnabled=!object->collisionEnabled;
+            saveScene(state);
+        }
+        return;
+    }
+    if(action==161) {
+        if(selectedObject(state)) state.colorPaletteMode=!state.colorPaletteMode;
+        return;
+    }
+    if(action>=170&&action<=177) {
+        if(auto* object=selectedObject(state)) {
+            static const std::array<kix::Vector3,8> palette={{
+                {1.0f,0.20f,0.16f},{0.98f,0.52f,0.13f},{1.0f,0.86f,0.18f},{0.22f,0.82f,0.32f},
+                {0.14f,0.62f,0.98f},{0.28f,0.34f,0.98f},{0.72f,0.30f,0.92f},{0.90f,0.93f,0.98f}
+            }};
+            object->material.baseColor=palette[static_cast<std::size_t>(action-170)];
+            state.colorPaletteMode=false;
+            saveScene(state);
+        }
         return;
     }
     if(action>=100) adjustSelected(state,action);
@@ -228,7 +283,24 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     auto* state=static_cast<AppState*>(app->userData);
     if(!state||!event) return 0;
     if(AInputEvent_getType(event)==AINPUT_EVENT_TYPE_KEY) {
-        if(!state->nameEditing||AKeyEvent_getAction(event)!=AKEY_EVENT_ACTION_UP) return 0;
+        const int keyCode=AKeyEvent_getKeyCode(event);
+        const int keyAction=AKeyEvent_getAction(event);
+        if(!state->nameEditing) {
+            const std::string keyName=keyNameForAndroidCode(keyCode);
+            if(!keyName.empty()&&(keyAction==AKEY_EVENT_ACTION_DOWN||keyAction==AKEY_EVENT_ACTION_UP)) {
+                const bool pressed=keyAction==AKEY_EVENT_ACTION_DOWN;
+                bool mapped=false;
+                for(std::size_t i=0;i<state->scene.keyMap.size();++i) {
+                    if(state->scene.keyMap[i].keyName==keyName) {
+                        state->hardwareButtonDown[i]=pressed;
+                        mapped=true;
+                    }
+                }
+                if(mapped) return 1;
+            }
+            return 0;
+        }
+        if(keyAction!=AKEY_EVENT_ACTION_UP) return 0;
         auto* object=selectedObject(*state);
         if(!object) { state->nameEditing=false; return 0; }
         const int key=AKeyEvent_getKeyCode(event);
@@ -261,6 +333,35 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         state->lastX=state->downX=state->pointerX=x;
         state->lastY=state->downY=state->pointerY=y;
         state->pressedAction=state->renderer.editorActionAt(x,y);
+        state->draggingKeyMapButton=-1;
+        state->pendingKeyMapLetter=-1;
+        state->activeVirtualButton=-1;
+        if(state->keyMapMode) {
+            const int letter=state->renderer.keyMapLetterAt(x,y);
+            if(letter>=0&&state->selectedKeyMapButton>=0) {
+                state->pendingKeyMapLetter=letter;
+                state->pressedAction=-1;
+                state->pinchDistance=pointerDistance(event);
+                return 1;
+            }
+            const int slot=state->renderer.keyMapButtonAt(state->scene,x,y);
+            if(slot>=0) {
+                state->selectedKeyMapButton=slot;
+                state->draggingKeyMapButton=slot;
+                state->pressedAction=-1;
+                state->pinchDistance=pointerDistance(event);
+                return 1;
+            }
+        } else if(state->running) {
+            const int slot=state->renderer.keyMapButtonAt(state->scene,x,y);
+            if(slot>=0) {
+                state->activeVirtualButton=slot;
+                state->virtualButtonDown[static_cast<std::size_t>(slot)]=true;
+                state->pressedAction=-1;
+                state->pinchDistance=pointerDistance(event);
+                return 1;
+            }
+        }
         const bool viewportTouch=x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop());
         if(viewportTouch&&state->moveMode&&selectedObject(*state)) {
             state->draggingAxis=state->renderer.pickGizmoAxis(state->scene,state->selectedIndex,x,y);
@@ -281,6 +382,11 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     if(action==AMOTION_EVENT_ACTION_MOVE&&state->touchActive) {
         state->pointerX=x;
         state->pointerY=y;
+        if(state->draggingKeyMapButton>=0) {
+            state->renderer.moveKeyMapButton(state->scene,state->draggingKeyMapButton,x,y);
+            return 1;
+        }
+        if(state->activeVirtualButton>=0) return 1;
         if(pointerCount>=2U) {
             const float distance=pointerDistance(event);
             if(state->pinchDistance>0.0f&&distance>0.0f)
@@ -319,6 +425,29 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     }
     if(action==AMOTION_EVENT_ACTION_UP||action==AMOTION_EVENT_ACTION_CANCEL) {
         if(action==AMOTION_EVENT_ACTION_UP) {
+            if(state->activeVirtualButton>=0) {
+                state->virtualButtonDown[static_cast<std::size_t>(state->activeVirtualButton)]=false;
+                state->activeVirtualButton=-1;
+                state->touchActive=false;
+                state->pinchDistance=0.0f;
+                return 1;
+            }
+            if(state->draggingKeyMapButton>=0) {
+                saveScene(*state);
+                state->draggingKeyMapButton=-1;
+                state->touchActive=false;
+                state->pinchDistance=0.0f;
+                return 1;
+            }
+            if(state->pendingKeyMapLetter>=0&&state->selectedKeyMapButton>=0) {
+                auto& key=state->scene.keyMap[static_cast<std::size_t>(state->selectedKeyMapButton)];
+                key.keyName=std::string("KEY_")+static_cast<char>('A'+state->pendingKeyMapLetter);
+                saveScene(*state);
+                state->pendingKeyMapLetter=-1;
+                state->touchActive=false;
+                state->pinchDistance=0.0f;
+                return 1;
+            }
             if(state->draggingPrimitive) {
                 if(x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop())) {
                     const kix::Vector3 position=state->renderer.screenToGround(state->scene,x,y);
@@ -335,6 +464,11 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         }
         state->touchActive=false;
         state->pressedAction=-1;
+        if(state->activeVirtualButton>=0)
+            state->virtualButtonDown[static_cast<std::size_t>(state->activeVirtualButton)]=false;
+        state->activeVirtualButton=-1;
+        state->draggingKeyMapButton=-1;
+        state->pendingKeyMapLetter=-1;
         state->draggingPrimitive=false;
         state->draggedPrimitiveType=-1;
         state->draggingAxis=-1;
@@ -358,6 +492,8 @@ void applyImmersiveMode(android_app* app) {
     jobject decor=getDecor?env->CallObjectMethod(window,getDecor):nullptr;
     jclass viewClass=decor?env->GetObjectClass(decor):nullptr;
     jmethodID setFlags=viewClass?env->GetMethodID(viewClass,"setSystemUiVisibility","(I)V"):nullptr;
+    jmethodID windowSetFlags=windowClass?env->GetMethodID(windowClass,"setFlags","(II)V"):nullptr;
+    if(windowSetFlags) env->CallVoidMethod(window,windowSetFlags,1024,1024);
     if(setFlags){constexpr jint flags=4|2|4096|256|512|1024;env->CallVoidMethod(decor,setFlags,flags);}
     if(env->ExceptionCheck())env->ExceptionClear();
     if(viewClass)env->DeleteLocalRef(viewClass);if(decor)env->DeleteLocalRef(decor);
@@ -475,9 +611,15 @@ void android_main(android_app* app) {
             const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
             state.lastFrameTime=now;
             if(state.running) kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+            std::array<bool,16> mappedKeys{};
+            for(std::size_t i=0;i<mappedKeys.size();++i)
+                mappedKeys[i]=state.virtualButtonDown[i]||state.hardwareButtonDown[i];
+            if(state.running) kix::KixScript::runInputScript(state.scene,state.selectedIndex,mappedKeys,state.scriptVariables);
             state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
-                                         state.running,state.draggingPrimitive,state.draggedPrimitiveType,
+                                         state.running,state.keyMapMode,state.colorPaletteMode,
+                                         state.selectedKeyMapButton,mappedKeys,
+                                         state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
             if(!eglSwapBuffers(state.display,state.surface))
                 KIX_LOGE("eglSwapBuffers failed: 0x%x",eglGetError());
