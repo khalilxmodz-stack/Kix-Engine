@@ -771,7 +771,7 @@ void GLES3Renderer::drawTransformGizmo(const SceneDocument& scene,int selectedIn
 int GLES3Renderer::pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept {
     if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size()))return -1;
     const Vector3 origin=scene.objects[static_cast<std::size_t>(selectedIndex)].position;
-    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.18f,1.15f,2.25f);
+    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.22f,1.55f,3.20f);
     float sx=0,sy=0;if(!worldToScreen(scene,origin,sx,sy))return -1;
     const std::array<Vector3,3> dirs={Vector3{1,0,0},Vector3{0,1,0},Vector3{0,0,1}};
     float best=54.0f;int hit=-1;
