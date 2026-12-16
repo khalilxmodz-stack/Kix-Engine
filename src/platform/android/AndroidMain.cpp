@@ -482,26 +482,9 @@ int32_t onInput(android_app* app,AInputEvent* event) {
 }
 
 void applyImmersiveMode(android_app* app) {
-    if(!app||!app->activity||!app->activity->vm||!app->activity->clazz)return;
-    JavaVM* vm=app->activity->vm;JNIEnv* env=nullptr;bool attached=false;
-    const jint status=vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6);
-    if(status==JNI_EDETACHED){if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;attached=true;}
-    else if(status!=JNI_OK)return;
-    jclass activityClass=env->GetObjectClass(app->activity->clazz);
-    jmethodID getWindow=activityClass?env->GetMethodID(activityClass,"getWindow","()Landroid/view/Window;"):nullptr;
-    jobject window=getWindow?env->CallObjectMethod(app->activity->clazz,getWindow):nullptr;
-    jclass windowClass=window?env->GetObjectClass(window):nullptr;
-    jmethodID getDecor=windowClass?env->GetMethodID(windowClass,"getDecorView","()Landroid/view/View;"):nullptr;
-    jobject decor=getDecor?env->CallObjectMethod(window,getDecor):nullptr;
-    jclass viewClass=decor?env->GetObjectClass(decor):nullptr;
-    jmethodID setFlags=viewClass?env->GetMethodID(viewClass,"setSystemUiVisibility","(I)V"):nullptr;
-    jmethodID windowSetFlags=windowClass?env->GetMethodID(windowClass,"setFlags","(II)V"):nullptr;
-    if(windowSetFlags) env->CallVoidMethod(window,windowSetFlags,1024,1024);
-    if(setFlags){constexpr jint flags=4|2|4096|256|512|1024;env->CallVoidMethod(decor,setFlags,flags);}
-    if(env->ExceptionCheck())env->ExceptionClear();
-    if(viewClass)env->DeleteLocalRef(viewClass);if(decor)env->DeleteLocalRef(decor);
-    if(windowClass)env->DeleteLocalRef(windowClass);if(window)env->DeleteLocalRef(window);
-    if(activityClass)env->DeleteLocalRef(activityClass);if(attached)vm->DetachCurrentThread();
+    if(!app||!app->activity) return;
+    // Use the NativeActivity window API; never mutate Java Views from the native looper thread.
+    ANativeActivity_setWindowFlags(app->activity,0x00000400U,0U);
 }
 
 void releaseGraphics(AppState& state) {
@@ -520,7 +503,8 @@ bool initializeGraphics(android_app* app,AppState& state) {
     if(state.display!=EGL_NO_DISPLAY) return true;
     state.display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if(state.display==EGL_NO_DISPLAY||!eglInitialize(state.display,nullptr,nullptr)) {
-        KIX_LOGE("Could not initialize EGL"); releaseGraphics(state); return false;
+        KIX_LOGE("EGL_INIT_FAILED: display=%p error=0x%x",state.display,eglGetError());
+        releaseGraphics(state); return false;
     }
     const EGLint configAttributes[]={
         EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT_KHR,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
@@ -528,28 +512,43 @@ bool initializeGraphics(android_app* app,AppState& state) {
     };
     EGLConfig config{}; EGLint configCount=0;
     if(!eglChooseConfig(state.display,configAttributes,&config,1,&configCount)||configCount<1) {
-        KIX_LOGE("No EGL config supports OpenGL ES 3"); releaseGraphics(state); return false;
+        KIX_LOGE("EGL_CONFIG_RGBA8_FAILED: trying RGB565 fallback");
+        const EGLint fallbackAttributes[]={
+            EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT_KHR,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
+            EGL_RED_SIZE,5,EGL_GREEN_SIZE,6,EGL_BLUE_SIZE,5,EGL_ALPHA_SIZE,0,
+            EGL_DEPTH_SIZE,16,EGL_NONE
+        };
+        if(!eglChooseConfig(state.display,fallbackAttributes,&config,1,&configCount)||configCount<1) {
+            KIX_LOGE("EGL_CONFIG_ES3_FAILED: error=0x%x",eglGetError());
+            releaseGraphics(state); return false;
+        }
     }
     const EGLint contextAttributes[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
     state.context=eglCreateContext(state.display,config,EGL_NO_CONTEXT,contextAttributes);
     state.surface=eglCreateWindowSurface(state.display,config,app->window,nullptr);
     if(state.context==EGL_NO_CONTEXT||state.surface==EGL_NO_SURFACE||
        !eglMakeCurrent(state.display,state.surface,state.surface,state.context)) {
-        KIX_LOGE("Could not create EGL window/context"); releaseGraphics(state); return false;
+        KIX_LOGE("EGL_CONTEXT_OR_SURFACE_FAILED: context=%p surface=%p error=0x%x",
+                state.context,state.surface,eglGetError());
+        releaseGraphics(state); return false;
     }
+    eglSwapInterval(state.display,1);
     applyImmersiveMode(app);
     EGLint width=1,height=1;
     eglQuerySurface(state.display,state.surface,EGL_WIDTH,&width);
     eglQuerySurface(state.display,state.surface,EGL_HEIGHT,&height);
     std::string error;
+    KIX_LOGI("KIX_STARTUP_STAGE: EGL ready; initializing GLES3 renderer");
     if(!state.renderer.initialize(&error)) {
-        KIX_LOGE("Renderer initialization failed: %s",error.c_str());
+        KIX_LOGE("KIX_RENDERER_INIT_FAILED: %s (glError=0x%x)",error.c_str(),glGetError());
+        state.renderer.shutdown();
         releaseGraphics(state); return false;
     }
     state.rendererReady=true;
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
-    KIX_LOGI("Kix 3D editor initialized (%d x %d)",width,height);
+    KIX_LOGI("KIX_STARTUP_READY: editor initialized (%d x %d), objects=%zu",
+             width,height,static_cast<std::size_t>(state.scene.objects.size()));
     return true;
 }
 void handleCommand(android_app* app,int32_t command) {
@@ -581,6 +580,18 @@ float elapsed(const timespec& start) {
 }
 
 void android_main(android_app* app) {
+    KIX_LOGI("KIX_STARTUP_STAGE: android_main entered");
+    struct sigaction crashAction{};
+    crashAction.sa_handler=[](int signalNumber) {
+        KIX_LOGE("KIX_NATIVE_CRASH: signal=%d",signalNumber);
+        _exit(128+signalNumber);
+    };
+    sigemptyset(&crashAction.sa_mask);
+    crashAction.sa_flags=SA_RESETHAND;
+    sigaction(SIGSEGV,&crashAction,nullptr);
+    sigaction(SIGABRT,&crashAction,nullptr);
+    sigaction(SIGBUS,&crashAction,nullptr);
+    sigaction(SIGILL,&crashAction,nullptr);
     AppState state;
     state.savePath=std::string(app->activity->internalDataPath)+"/main.kix";
     std::string source=readFile(state.savePath);
@@ -606,6 +617,9 @@ void android_main(android_app* app) {
         }
         saveScene(state);
     }
+    KIX_LOGI("KIX_STARTUP_STAGE: scene loaded=%d objects=%zu scriptBytes=%zu",
+             loadedScene?1:0,static_cast<std::size_t>(state.scene.objects.size()),
+             static_cast<std::size_t>(state.scene.inputScript.size()));
     state.selectedIndex=state.scene.objects.empty()?-1:0;
     state.velocities.resize(state.scene.objects.size());
     app->userData=&state;
@@ -636,8 +650,17 @@ void android_main(android_app* app) {
                                          state.selectedKeyMapButton,mappedKeys,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
-            if(!eglSwapBuffers(state.display,state.surface))
-                KIX_LOGE("eglSwapBuffers failed: 0x%x",eglGetError());
+            if(!eglSwapBuffers(state.display,state.surface)) {
+                const EGLint swapError=eglGetError();
+                KIX_LOGE("EGL_SWAP_FAILED: 0x%x",swapError);
+                if(swapError==EGL_CONTEXT_LOST) {
+                    KIX_LOGE("EGL_CONTEXT_LOST: releasing graphics for clean reinitialization");
+                    releaseGraphics(state);
+                }
+            }
+            // Avoid an uncapped native render loop on mobile GPUs.
+            const timespec framePause{0,4000000};
+            nanosleep(&framePause,nullptr);
         }
     }
     if(!state.savePath.empty()) saveScene(state);
