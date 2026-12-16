@@ -14,9 +14,13 @@ public:
     void resize(int width,int height);
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
-                      bool moveMode,bool running,bool draggingPrimitive,int primitiveType,
-                      float pointerX,float pointerY);
+                      bool moveMode,bool running,bool keyMapMode,bool colorPaletteMode,
+                      int selectedKeyMapButton,const std::array<bool,16>& keyMapPressed,
+                      bool draggingPrimitive,int primitiveType,float pointerX,float pointerY);
     int editorActionAt(float x,float y) const noexcept;
+    int keyMapButtonAt(const SceneDocument& scene,float x,float y) const noexcept;
+    int keyMapLetterAt(float x,float y) const noexcept;
+    void moveKeyMapButton(SceneDocument& scene,int index,float screenX,float screenY) const noexcept;
     int pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept;
     int pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept;
     void dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,int axis,
