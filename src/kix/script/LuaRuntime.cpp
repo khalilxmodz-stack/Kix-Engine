@@ -109,7 +109,8 @@ bool LuaRuntime::createState(std::string* error) {
     lua_pushboolean(state_,0);lua_setfield(state_,-2,"active");
     lua_pushnumber(state_,0);lua_setfield(state_,-2,"magnitude");
     lua_setfield(state_,-2,"left");lua_setglobal(state_,"Joystick");
-    if(error)error->clear();return true;
+    if(error) error->clear();
+    return true;
 }
 bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::string* error) {
     if(!createState(error))return false;
@@ -231,7 +232,7 @@ bool LuaRuntime::update(float dt,SceneDocument& scene,int selectedIndex,float jo
     if(status!=LUA_OK){setError(error,state_,"Lua update() failed");lua_pop(state_,1);return false;}
     if(error)error->clear();return true;
 }
-void LuaRuntime::instructionLimit(lua_State* state,void*){luaL_error(state,"Lua instruction budget exceeded");}
+void LuaRuntime::instructionLimit(lua_State* state,lua_Debug*){luaL_error(state,"Lua instruction budget exceeded");}
 int LuaRuntime::lMoveSelected(lua_State* L){
     LuaRuntime* self=fromLua(L);
     if(!self||!self->activeScene_||self->selectedIndex_<0||self->selectedIndex_>=static_cast<int>(self->activeScene_->objects.size()))return 0;
