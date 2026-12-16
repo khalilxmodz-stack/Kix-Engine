@@ -1,5 +1,10 @@
 # Kix Engine
-**Kix Engine 0.8.1** is a mobile-first 3D scene editor and game runtime built with C++17, OpenGL ES 3.0 and embedded **Lua 5.5.1**. Android NativeActivity packages ARM64 and ARM32.
+
+**Project status: PAUSED.** Kix Engine is an educational, fully open-source project shared to help other developers study how a small 3D engine and mobile scene editor are built. Active development is currently stopped. This repository is provided as a learning resource and a starting point for your own experiments.
+
+**Do whatever you want with the original Kix Engine code.** The project is released under **The Unlicense**: you may copy it, study it, modify it, fork it, publish it, redistribute it, include it in other projects, and use or sell derived work for personal, educational, or commercial purposes. You do not need to ask for permission or provide attribution for the portions covered by The Unlicense.
+
+The project is a learning engine, not a finished commercial game engine. Some planned features are incomplete, and no ongoing maintenance, support, compatibility, or future updates are promised. It is provided without warranty. Check the included third-party notices for dependencies that retain their own licenses.
 
 ## 0.8.1 — Black-screen hotfix
 
@@ -131,4 +136,11 @@ examples/          Lua quick-start
 
 ## License
 
-Kix Engine uses the custom Kix Proprietary License (All Rights Reserved) in LICENSE. It is source-available, but is not an OSI-approved open-source project.
+The original Kix Engine code in this repository is released under **The Unlicense**. It is fully open source and dedicated to the public domain to the extent permitted by law. You may use, copy, modify, merge, publish, distribute, sublicense, and sell it for any purpose, including commercial use, without asking for permission or providing attribution.
+
+- Main project license: [The Unlicense](LICENSE)
+- Third-party notices: [THIRD_PARTY_NOTICES.txt](app/src/main/assets/THIRD_PARTY_NOTICES.txt)
+
+**Third-party components keep their own licenses.** In particular, the build downloads and embeds Lua 5.5.1, which is licensed separately under the MIT License. Its required copyright and permission notice is included in the Android app assets and linked above.
+
+The project is provided "AS IS", without warranty. Development is paused, and no maintenance or support is promised.
