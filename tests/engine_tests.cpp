@@ -87,88 +87,82 @@ void testEngine() {
     engine.update(1.0f/60.0f); CHECK(updates==1);
     CHECK(!engine.setActiveScene("Missing"));
 }
-void testKixScript() {
+void testLegacyImport() {
     const std::string source=
-        "# easy scene file\n"
-        "scene \"Demo World\"\n"
-        "cube \"Player Cube\"\n"
-        "position 1 2 -3\n"
-        "rotation 10 20 30\n"
-        "scale 2 2 2\n"
-        "color 0.2 0.6 1.0\n"
-        "spin true\n"
-        "end\n"
-        "cube Floor\n"
-        "position 0 -2 0\n"
-        "end\n";
+        "# KixScript 0.7\nscene \"Legacy World\"\ncamera_position 0 4 10\n"
+        "camera_target 0 0 0\ncube \"Old Player\"\nposition 1 2 3\n"
+        "scale 1.5 1.5 1.5\ncolor 0.2 0.4 0.8\nmaterial 0.2 0.5\n"
+        "collision true\nend\ninput_script\nold = true\nend_input_script\n";
     kix::SceneDocument scene;
     std::string error;
-    CHECK(kix::KixScript::parse(source,scene,&error));
-    CHECK(scene.name=="Demo World"); CHECK(scene.objects.size()==2U); CHECK(scene.cubes.size()==2U);
-    CHECK(scene.objects[0].name=="Player Cube"); CHECK(near(scene.objects[0].position.y,2));
-    CHECK(scene.objects[0].spin); CHECK(scene.objects[1].name=="Floor");
-    const auto count=scene.objects.size();
-    CHECK(!kix::KixScript::parse("scene Bad\ncube Broken\nscale 0 1 1\nend\n",scene,&error));
-    CHECK(!error.empty()); CHECK(scene.objects.size()==count);
-    CHECK(!kix::KixScript::parse("scene Bad\ncube X\nunknown 1\nend\n",scene,&error));
-}
-void testAdvancedKixScript() {
-    const std::string source=
-        "scene \"Shapes\"\n"
-        "camera_position 0 4 10\n"
-        "camera_target 0 0 0\n"
-        "keymap 0 KEY_A 0.65 0.72\n"
-        "input_script\n"
-        "jump_force = 0.25\n"
-        "if key.map(KEY_A):\n"
-        "    y -= jump_force\n"
-        "end_input_script\n"
-        "sphere \"Animated Ball\"\n"
-        "position 1 2 3\n"
-        "move 0 0.5 0\n"
-        "rotate_speed 0 90 0\n"
-        "material 0.2 0.8\n"
-        "color 0.4 0.5 0.6\n"
-        "collision true\n"
-        "end\n"
-        "plane Ground\nscale 5 1 5\nend\n"
-        "cylinder Pillar\nend\n";
-    kix::SceneDocument scene;
-    std::string error;
-    CHECK(kix::KixScript::parse(source,scene,&error));
-    CHECK(scene.objects.size()==3U);
-    CHECK(scene.objects[0].type==kix::PrimitiveType::Sphere);
-    CHECK(scene.objects[1].type==kix::PrimitiveType::Plane);
-    CHECK(scene.objects[2].type==kix::PrimitiveType::Cylinder);
-    CHECK(near(scene.objects[0].movePerSecond.y,0.5f));
-    CHECK(near(scene.objects[0].rotatePerSecondDegrees.y,90.0f));
-    CHECK(near(scene.objects[0].material.roughness,0.2f));
-    CHECK(near(scene.objects[0].material.metallic,0.8f));
+    CHECK(kix::LegacySceneImporter::import07Scene(source,scene,&error));
+    CHECK(scene.name=="Legacy World");
+    CHECK(scene.objects.size()==1U);
+    CHECK(scene.objects[0].name=="Old Player");
+    CHECK(near(scene.objects[0].position.y,2.0f));
     CHECK(scene.objects[0].collisionEnabled);
-    CHECK(scene.keyMap[0].keyName=="KEY_A");
-    CHECK(near(scene.keyMap[0].x,0.65f));
-    CHECK(scene.inputScript.find("if key.map(KEY_A):")!=std::string::npos);
-    std::array<bool,16> keysDown{};
-    keysDown[0]=true;
-    std::unordered_map<std::string,float> scriptVariables;
-    kix::KixScript::runInputScript(scene,0,keysDown,scriptVariables);
-    CHECK(near(scene.objects[0].position.y,1.75f));
-    CHECK(near(scene.camera.position().z,10.0f));
-    const std::string saved=kix::KixScript::serialize(scene);
+    CHECK(near(scene.camera.position().y,4.0f));
+    CHECK(!kix::LegacySceneImporter::import07Scene("scene Bad\ncube X\nend\n",scene,&error));
+}
+void testLuaRuntime() {
+    const std::string sceneSource=R"lua(
+scene = {
+  name = "Lua Test",
+  skybox = false,
+  camera = {position={x=0,y=4,z=10},target={x=0,y=0,z=0}},
+  keymap = {{key="KEY_W",x=0.6,y=0.7}},
+  objects = {
+    {type="sphere",name="Lua Player",position={x=0,y=2,z=0},
+     rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
+     color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
+     collision=true,texture="checker"},
+    {type="plane",name="Floor",position={x=0,y=-1,z=0}}
+  }
+}
+)lua";
+    const std::string gameScript=R"lua(
+local speed=2.0
+function update(dt)
+    if Joystick.left.active then
+        Kix.move_selected(Joystick.left.x*speed*dt,0,-Joystick.left.y*speed*dt)
+    end
+    if Input.is_down("KEY_W") then
+        Kix.set_selected_texture("stone")
+    end
+end
+)lua";
+    kix::LuaRuntime lua;
+    kix::SceneDocument scene;
+    std::string error;
+    CHECK(lua.loadScene(sceneSource,scene,&error));
+    CHECK(scene.name=="Lua Test");
+    CHECK(!scene.skyboxEnabled);
+    CHECK(scene.objects.size()==2U);
+    CHECK(scene.objects[0].type==kix::PrimitiveType::Sphere);
+    CHECK(scene.objects[0].name=="Lua Player");
+    CHECK(near(scene.objects[0].rotationDegrees.z,3.0f));
+    CHECK(near(scene.objects[0].material.roughness,0.25f));
+    CHECK(near(scene.objects[0].material.metallic,0.7f));
+    CHECK(scene.objects[0].collisionEnabled);
+    CHECK(scene.objects[0].textureName=="checker");
+    CHECK(lua.loadScript(gameScript,&error));
+    std::array<bool,16> keys{};
+    CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,keys,&error));
+    CHECK(near(scene.objects[0].position.x,1.0f));
+    keys[0]=true;
+    CHECK(lua.update(0.1f,scene,0,0.0f,0.0f,false,keys,&error));
+    CHECK(scene.objects[0].textureName=="stone");
+    const std::string saved=kix::LuaRuntime::serializeScene(scene);
+    kix::LuaRuntime restoredLua;
     kix::SceneDocument restored;
-    CHECK(kix::KixScript::parse(saved,restored,&error));
-    CHECK(restored.objects.size()==scene.objects.size());
-    CHECK(restored.objects[0].name=="Animated Ball");
-    CHECK(near(restored.objects[0].scale.x,scene.objects[0].scale.x));
-    CHECK(near(restored.objects[0].rotationDegrees.z,scene.objects[0].rotationDegrees.z));
-    CHECK(near(restored.objects[0].material.baseColor.y,scene.objects[0].material.baseColor.y));
-    CHECK(near(restored.objects[0].material.metallic,scene.objects[0].material.metallic));
-    CHECK(restored.objects[0].collisionEnabled);
-    CHECK(restored.keyMap[0].keyName=="KEY_A");
-    CHECK(near(restored.keyMap[0].x,0.65f));
-    CHECK(restored.inputScript.find("jump_force = 0.25")!=std::string::npos);
-    CHECK(near(restored.objects[0].movePerSecond.y,0.5f));
-    CHECK(near(restored.camera.position().y,4.0f));
+    CHECK(restoredLua.loadScene(saved,restored,&error));
+    CHECK(restored.objects.size()==2U);
+    CHECK(restored.objects[0].name=="Lua Player");
+    CHECK(restored.objects[0].textureName=="stone");
+    CHECK(near(restored.objects[0].position.x,1.0f));
+    CHECK(!restored.skyboxEnabled);
+    CHECK(!lua.loadScript("function update(\n",&error));
+    CHECK(!error.empty());
 }
 void testGravityPhysics() {
     kix::SceneDocument scene;
@@ -215,7 +209,7 @@ void testInvalidArguments() {
 }
 int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
-    testKixScript(); testAdvancedKixScript(); testGravityPhysics(); testActiveCollision(); testInvalidArguments();
+    testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision(); testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";
     return 0;
