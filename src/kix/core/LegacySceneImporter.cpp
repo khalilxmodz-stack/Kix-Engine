@@ -39,7 +39,7 @@ bool LegacySceneImporter::import07Scene(const std::string& source,SceneDocument&
             inObject=true;
         }else if(command=="end"){
             if(!inObject) goto invalid;
-            parsed.objects.push_back(object);
+            if(!parsed.addObject(std::move(object))) goto invalid;
             if(parsed.objects.size()>512U) goto invalid;
             inObject=false;
         }else if(inObject){

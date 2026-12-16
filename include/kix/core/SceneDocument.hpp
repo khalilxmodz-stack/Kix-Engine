@@ -2,10 +2,17 @@
 #include "kix/math/Camera3D.hpp"
 #include "kix/render/Mesh.hpp"
 #include <array>
+#include <cstdint>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 namespace kix {
+using SceneObjectId = std::uint32_t;
+inline constexpr SceneObjectId invalidSceneObjectId = 0;
 struct SceneObjectSpec {
+    SceneObjectId id{invalidSceneObjectId};
+    SceneObjectId parentId{invalidSceneObjectId};
     PrimitiveType type{PrimitiveType::Cube};
     std::string name{"Cube"};
     Vector3 position{},rotationDegrees{},scale{1.0f,1.0f,1.0f};
@@ -26,5 +33,57 @@ struct SceneDocument {
         {"KEY_Q",0.67f,0.92f},{"KEY_E",0.75f,0.92f},{"KEY_R",0.83f,0.92f},{"KEY_F",0.91f,0.92f}
     }};
     bool skyboxEnabled{true};
+    SceneObjectId nextObjectId{1};
+    SceneObjectSpec* findObject(SceneObjectId id) noexcept {
+        if(id==invalidSceneObjectId) return nullptr;
+        for(auto& object:objects) if(object.id==id) return &object;
+        return nullptr;
+    }
+    const SceneObjectSpec* findObject(SceneObjectId id) const noexcept {
+        if(id==invalidSceneObjectId) return nullptr;
+        for(const auto& object:objects) if(object.id==id) return &object;
+        return nullptr;
+    }
+    SceneObjectId allocateObjectId() noexcept {
+        if(nextObjectId==invalidSceneObjectId) nextObjectId=1;
+        const SceneObjectId first=nextObjectId;
+        SceneObjectId candidate=first;
+        do {
+            if(!findObject(candidate)) {
+                nextObjectId=candidate==std::numeric_limits<SceneObjectId>::max()
+                    ? 1U : static_cast<SceneObjectId>(candidate+1U);
+                return candidate;
+            }
+            candidate=candidate==std::numeric_limits<SceneObjectId>::max()
+                ? 1U : static_cast<SceneObjectId>(candidate+1U);
+        } while(candidate!=first);
+        return invalidSceneObjectId;
+    }
+    bool addObject(SceneObjectSpec object) {
+        if(object.id==invalidSceneObjectId) object.id=allocateObjectId();
+        if(object.id==invalidSceneObjectId || findObject(object.id)) return false;
+        if(object.id>=nextObjectId) {
+            nextObjectId=object.id==std::numeric_limits<SceneObjectId>::max()
+                ? 1U : static_cast<SceneObjectId>(object.id+1U);
+        }
+        objects.push_back(std::move(object));
+        return true;
+    }
+    bool hasValidHierarchy() const noexcept {
+        for(std::size_t i=0;i<objects.size();++i) {
+            const auto& object=objects[i];
+            if(object.id==invalidSceneObjectId) return false;
+            for(std::size_t j=0;j<i;++j) if(objects[j].id==object.id) return false;
+            SceneObjectId parent=object.parentId;
+            std::size_t depth=0;
+            while(parent!=invalidSceneObjectId) {
+                if(parent==object.id || ++depth>objects.size()) return false;
+                const auto* parentObject=findObject(parent);
+                if(!parentObject) return false;
+                parent=parentObject->parentId;
+            }
+        }
+        return true;
+    }
 };
 } // namespace kix

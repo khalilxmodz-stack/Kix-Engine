@@ -202,7 +202,11 @@ void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position
     } else {
         object.material.baseColor={0.95f,0.35f,0.31f};
     }
-    state.scene.objects.push_back(object);
+    if(!state.scene.addObject(std::move(object))) {
+        KIX_LOGE("Could not assign a unique scene object id");
+        return;
+    }
+    state.velocities.resize(state.scene.objects.size());
     state.selectedIndex=static_cast<int>(state.scene.objects.size())-1;
 }
 void adjustSelected(AppState& state,int action) {
@@ -697,7 +701,8 @@ void android_main(android_app* app) {
         KIX_LOGE("Could not load scene.lua: %s",error.c_str());
         state.scene=kix::SceneDocument{};
         kix::SceneObjectSpec cube;cube.name="First Cube";cube.spin=true;
-        state.scene.objects.push_back(cube);
+        if(!state.scene.addObject(std::move(cube)))
+            KIX_LOGE("Could not create fallback scene object");
     }
     if(migratedLegacy) {
         KIX_LOGI("Migrated previous main.kix scene to scene.lua");

@@ -1,15 +1,7 @@
 #pragma once
-#include "kix/core/Node.hpp"
-#include <string>
+#include "kix/core/SceneDocument.hpp"
 namespace kix {
-class Scene {
-public:
-    explicit Scene(std::string name);
-    const std::string& name() const noexcept{return name_;}
-    Node& root() noexcept{return root_;}
-    const Node& root() const noexcept{return root_;}
-    void update(float deltaSeconds);
-private:
-    std::string name_; Node root_{"Root"};
-};
+// SceneDocument is the canonical scene model shared by engine and editor code.
+// Retain the Scene spelling for source compatibility.
+using Scene = SceneDocument;
 } // namespace kix

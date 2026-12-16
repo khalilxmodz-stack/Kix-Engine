@@ -80,12 +80,32 @@ void testEngine() {
     auto& first=engine.createScene("First");
     engine.createScene("Second");
     CHECK(engine.sceneCount()==2U); CHECK(engine.activeScene()==&first);
-    int updates=0;
-    first.root().addChild(std::make_unique<CountingNode>(updates));
-    engine.update(1.0f/60.0f); CHECK(updates==1);
+    kix::SceneObjectSpec object;
+    object.name="Stable Object";
+    CHECK(first.addObject(object));
+    CHECK(first.objects.size()==1U);
+    const auto stableId=first.objects.front().id;
+    CHECK(stableId!=kix::invalidSceneObjectId);
+    CHECK(first.findObject(stableId)!=nullptr);
+    engine.update(1.0f/60.0f);
     CHECK(engine.setActiveScene("Second"));
-    engine.update(1.0f/60.0f); CHECK(updates==1);
+    engine.update(1.0f/60.0f);
     CHECK(!engine.setActiveScene("Missing"));
+    kix::SceneDocument hierarchy;
+    kix::SceneObjectSpec parent;
+    parent.id=90;
+    CHECK(hierarchy.addObject(parent));
+    kix::SceneObjectSpec child;
+    child.parentId=90;
+    CHECK(hierarchy.addObject(child));
+    CHECK(hierarchy.objects[1].id!=90);
+    CHECK(hierarchy.hasValidHierarchy());
+    kix::SceneDocument cyclic;
+    kix::SceneObjectSpec a,b;
+    a.id=1; a.parentId=2;
+    b.id=2; b.parentId=1;
+    CHECK(cyclic.addObject(a)); CHECK(cyclic.addObject(b));
+    CHECK(!cyclic.hasValidHierarchy());
 }
 void testLegacyImport() {
     const std::string source=
@@ -101,6 +121,7 @@ void testLegacyImport() {
     CHECK(scene.objects[0].name=="Old Player");
     CHECK(near(scene.objects[0].position.y,2.0f));
     CHECK(scene.objects[0].collisionEnabled);
+    CHECK(scene.objects[0].id!=kix::invalidSceneObjectId);
     CHECK(near(scene.camera.position().y,4.0f));
     CHECK(!kix::LegacySceneImporter::import07Scene("scene Bad\ncube X\nposition 1 2\nend\n",scene,&error));
 }
@@ -112,11 +133,11 @@ scene = {
   camera = {position={x=0,y=4,z=10},target={x=0,y=0,z=0}},
   keymap = {{key="KEY_W",x=0.6,y=0.7}},
   objects = {
-    {type="sphere",name="Lua Player",position={x=0,y=2,z=0},
+    {id=41,type="sphere",name="Lua Player",position={x=0,y=2,z=0},
      rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
      color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
      collision=true,texture="checker"},
-    {type="plane",name="Floor",position={x=0,y=-1,z=0}}
+    {id=42,parent=41,type="plane",name="Floor",position={x=0,y=-1,z=0}}
   }
 }
 )lua";
@@ -140,6 +161,9 @@ end
     CHECK(scene.objects.size()==2U);
     CHECK(scene.objects[0].type==kix::PrimitiveType::Sphere);
     CHECK(scene.objects[0].name=="Lua Player");
+    CHECK(scene.objects[0].id==41U);
+    CHECK(scene.objects[1].parentId==41U);
+    CHECK(scene.hasValidHierarchy());
     CHECK(near(scene.objects[0].rotationDegrees.z,3.0f));
     CHECK(near(scene.objects[0].material.roughness,0.25f));
     CHECK(near(scene.objects[0].material.metallic,0.7f));
@@ -158,11 +182,17 @@ end
     CHECK(restoredLua.loadScene(saved,restored,&error));
     CHECK(restored.objects.size()==2U);
     CHECK(restored.objects[0].name=="Lua Player");
+    CHECK(restored.objects[0].id==scene.objects[0].id);
+    CHECK(restored.objects[1].parentId==scene.objects[1].parentId);
     CHECK(restored.objects[0].textureName=="stone");
     CHECK(near(restored.objects[0].position.x,0.2f));
     CHECK(!restored.skyboxEnabled);
     CHECK(!lua.loadScript("function update(\n",&error));
     CHECK(!error.empty());
+    kix::LuaRuntime invalidLua;
+    kix::SceneDocument invalidScene;
+    CHECK(!invalidLua.loadScene("scene={objects={{position={x=0/0,y=0,z=0}}}}",invalidScene,&error));
+    CHECK(error.find("position")!=std::string::npos);
 }
 void testGravityPhysics() {
     kix::SceneDocument scene;

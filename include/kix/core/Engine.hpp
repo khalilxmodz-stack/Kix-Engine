@@ -1,5 +1,5 @@
 #pragma once
-#include "kix/core/Scene.hpp"
+#include "kix/core/SceneDocument.hpp"
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -7,14 +7,15 @@
 namespace kix {
 class Engine {
 public:
-    Scene& createScene(const std::string& name);
+    SceneDocument& createScene(const std::string& name);
     bool setActiveScene(const std::string& name) noexcept;
-    Scene* activeScene() noexcept{return activeScene_;}
-    const Scene* activeScene() const noexcept{return activeScene_;}
-    std::size_t sceneCount() const noexcept{return scenes_.size();}
+    SceneDocument* activeScene() noexcept { return activeScene_; }
+    const SceneDocument* activeScene() const noexcept { return activeScene_; }
+    std::size_t sceneCount() const noexcept { return scenes_.size(); }
+    // Runtime stepping is performed by LuaRuntime and PhysicsWorld.
     void update(float deltaSeconds);
 private:
-    std::vector<std::unique_ptr<Scene>> scenes_;
-    Scene* activeScene_{nullptr};
+    std::vector<std::unique_ptr<SceneDocument>> scenes_;
+    SceneDocument* activeScene_{nullptr};
 };
 } // namespace kix

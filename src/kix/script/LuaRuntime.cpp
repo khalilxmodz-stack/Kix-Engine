@@ -8,6 +8,7 @@ extern "C" {
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <utility>
 namespace kix {
@@ -21,13 +22,15 @@ void openLib(lua_State* state,const char* name,lua_CFunction fn) {
     luaL_requiref(state,name,fn,1);lua_pop(state,1);
 }
 bool readNumber(lua_State* L,int table,const char* key,float& value) {
-    table=lua_absindex(L,table);lua_getfield(L,table,key);
-    bool ok=true;
-    if(lua_isnumber(L,-1)) {
-        const float v=static_cast<float>(lua_tonumber(L,-1));
-        if(std::isfinite(v))value=v;else ok=false;
-    }
-    lua_pop(L,1);return ok;
+    table=lua_absindex(L,table);
+    lua_getfield(L,table,key);
+    if(lua_isnil(L,-1)) { lua_pop(L,1); return true; }
+    if(!lua_isnumber(L,-1)) { lua_pop(L,1); return false; }
+    const float parsed=static_cast<float>(lua_tonumber(L,-1));
+    lua_pop(L,1);
+    if(!std::isfinite(parsed)) return false;
+    value=parsed;
+    return true;
 }
 std::string readString(lua_State* L,int table,const char* key,const std::string& fallback={}) {
     table=lua_absindex(L,table);lua_getfield(L,table,key);
@@ -40,13 +43,31 @@ bool readBool(lua_State* L,int table,const char* key,bool fallback) {
     const bool out=lua_isnil(L,-1)?fallback:lua_toboolean(L,-1)!=0;
     lua_pop(L,1);return out;
 }
-Vector3 readVector(lua_State* L,int table,const char* key,const Vector3& fallback) {
-    table=lua_absindex(L,table);lua_getfield(L,table,key);
-    Vector3 out=fallback;
-    if(lua_istable(L,-1)) {
-        readNumber(L,-1,"x",out.x);readNumber(L,-1,"y",out.y);readNumber(L,-1,"z",out.z);
-    }
-    lua_pop(L,1);return out;
+bool readVector(lua_State* L,int table,const char* key,Vector3& value) {
+    table=lua_absindex(L,table);
+    lua_getfield(L,table,key);
+    if(lua_isnil(L,-1)) { lua_pop(L,1); return true; }
+    if(!lua_istable(L,-1)) { lua_pop(L,1); return false; }
+    Vector3 parsed=value;
+    const bool valid=readNumber(L,-1,"x",parsed.x)&&
+                     readNumber(L,-1,"y",parsed.y)&&
+                     readNumber(L,-1,"z",parsed.z);
+    lua_pop(L,1);
+    if(valid) value=parsed;
+    return valid;
+}
+bool readObjectId(lua_State* L,int table,const char* key,SceneObjectId& value,bool allowZero) {
+    table=lua_absindex(L,table);
+    lua_getfield(L,table,key);
+    if(lua_isnil(L,-1)) { lua_pop(L,1); return true; }
+    if(!lua_isinteger(L,-1)) { lua_pop(L,1); return false; }
+    const lua_Integer parsed=lua_tointeger(L,-1);
+    lua_pop(L,1);
+    const lua_Integer minimum=allowZero?0:1;
+    const lua_Integer maximum=static_cast<lua_Integer>(std::numeric_limits<SceneObjectId>::max());
+    if(parsed<minimum||parsed>maximum) return false;
+    value=static_cast<SceneObjectId>(parsed);
+    return true;
 }
 const char* typeName(PrimitiveType type) {
     switch(type){case PrimitiveType::Sphere:return "sphere";case PrimitiveType::Plane:return "plane";
@@ -115,82 +136,128 @@ bool LuaRuntime::createState(std::string* error) {
     return true;
 }
 bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::string* error) {
-    if(!createState(error))return false;
-    if(source.size()>1024U*1024U){if(error)*error="scene.lua exceeds 1 MiB";return false;}
-    if(luaL_loadbuffer(state_,source.data(),source.size(),"scene.lua")!=LUA_OK){
-        setError(error,state_,"Lua failed to compile scene.lua");lua_pop(state_,1);return false;
+    if(!createState(error)) return false;
+    lua_settop(state_,0);
+    const auto fail=[&](const char* message) {
+        if(error) *error=message;
+        lua_settop(state_,0);
+        return false;
+    };
+    if(source.size()>1024U*1024U) return fail("scene.lua exceeds 1 MiB");
+    if(luaL_loadbuffer(state_,source.data(),source.size(),"scene.lua")!=LUA_OK) {
+        setError(error,state_,"Lua failed to compile scene.lua");
+        lua_settop(state_,0);
+        return false;
     }
     lua_sethook(state_,instructionLimit,LUA_MASKCOUNT,200000);
     const int status=lua_pcall(state_,0,0,0);
     lua_sethook(state_,nullptr,0,0);
-    if(status!=LUA_OK){setError(error,state_,"scene.lua execution failed");lua_pop(state_,1);return false;}
+    if(status!=LUA_OK) {
+        setError(error,state_,"scene.lua execution failed");
+        lua_settop(state_,0);
+        return false;
+    }
+
     lua_getglobal(state_,"scene");
-    if(!lua_istable(state_,-1)){if(error)*error="scene.lua must define global table 'scene'";lua_pop(state_,1);return false;}
+    if(!lua_istable(state_,-1)) return fail("scene.lua must define global table 'scene'");
     const int root=lua_absindex(state_,-1);
     SceneDocument parsed;
     parsed.name=readString(state_,root,"name","Main");
     parsed.skyboxEnabled=readBool(state_,root,"skybox",true);
+
     lua_getfield(state_,root,"camera");
-    if(lua_istable(state_,-1)){
-        parsed.camera.setPosition(readVector(state_,-1,"position",parsed.camera.position()));
-        parsed.camera.setTarget(readVector(state_,-1,"target",parsed.camera.target()));
+    if(!lua_isnil(state_,-1)&&!lua_istable(state_,-1))
+        return fail("scene.camera must be a table");
+    if(lua_istable(state_,-1)) {
+        Vector3 position=parsed.camera.position();
+        Vector3 target=parsed.camera.target();
+        if(!readVector(state_,-1,"position",position))
+            return fail("scene.camera.position contains an invalid number or type");
+        if(!readVector(state_,-1,"target",target))
+            return fail("scene.camera.target contains an invalid number or type");
+        parsed.camera.setPosition(position);
+        parsed.camera.setTarget(target);
     }
     lua_pop(state_,1);
 
     lua_getfield(state_,root,"objects");
-    if(lua_istable(state_,-1)){
+    if(!lua_isnil(state_,-1)&&!lua_istable(state_,-1))
+        return fail("scene.objects must be an array");
+    if(lua_istable(state_,-1)) {
         const int objects=lua_absindex(state_,-1);
-        const std::size_t count=std::min<std::size_t>(lua_rawlen(state_,objects),512U);
-        parsed.objects.reserve(count);
-        for(std::size_t i=1;i<=count;++i){
+        const std::size_t count=lua_rawlen(state_,objects);
+        if(count>512U) return fail("scene.lua exceeds the 512 object limit");
+        for(std::size_t i=1;i<=count;++i) {
             lua_rawgeti(state_,objects,static_cast<lua_Integer>(i));
-            if(lua_istable(state_,-1)){
-                SceneObjectSpec object;
-                object.type=parseType(readString(state_,-1,"type","cube"));
-                object.name=readString(state_,-1,"name","Object "+std::to_string(i));
-                object.position=readVector(state_,-1,"position",object.position);
-                object.rotationDegrees=readVector(state_,-1,"rotation",object.rotationDegrees);
-                object.scale=readVector(state_,-1,"scale",object.scale);
-                object.material.baseColor=readVector(state_,-1,"color",object.material.baseColor);
-                readNumber(state_,-1,"roughness",object.material.roughness);
-                readNumber(state_,-1,"metallic",object.material.metallic);
-                object.movePerSecond=readVector(state_,-1,"velocity",object.movePerSecond);
-                object.rotatePerSecondDegrees=readVector(state_,-1,"rotation_speed",object.rotatePerSecondDegrees);
-                object.spin=readBool(state_,-1,"spin",false);
-                object.collisionEnabled=readBool(state_,-1,"collision",false);
-                object.textureName=readString(state_,-1,"texture",{});
-                object.scale.x=std::clamp(object.scale.x,0.01f,100.0f);
-                object.scale.y=std::clamp(object.scale.y,0.01f,100.0f);
-                object.scale.z=std::clamp(object.scale.z,0.01f,100.0f);
-                object.material.roughness=std::clamp(object.material.roughness,0.0f,1.0f);
-                object.material.metallic=std::clamp(object.material.metallic,0.0f,1.0f);
-                object.material.baseColor.x=std::clamp(object.material.baseColor.x,0.0f,1.0f);
-                object.material.baseColor.y=std::clamp(object.material.baseColor.y,0.0f,1.0f);
-                object.material.baseColor.z=std::clamp(object.material.baseColor.z,0.0f,1.0f);
-                parsed.objects.push_back(std::move(object));
-            }
+            if(!lua_istable(state_,-1))
+                return fail("every scene.objects entry must be a table");
+            SceneObjectSpec object;
+            object.type=parseType(readString(state_,-1,"type","cube"));
+            object.name=readString(state_,-1,"name","Object "+std::to_string(i));
+            if(!readObjectId(state_,-1,"id",object.id,false))
+                return fail("scene object id must be a positive 32-bit integer");
+            if(!readObjectId(state_,-1,"parent",object.parentId,true))
+                return fail("scene object parent must be a non-negative 32-bit integer");
+            if(!readVector(state_,-1,"position",object.position))
+                return fail("scene object position contains an invalid number or type");
+            if(!readVector(state_,-1,"rotation",object.rotationDegrees))
+                return fail("scene object rotation contains an invalid number or type");
+            if(!readVector(state_,-1,"scale",object.scale))
+                return fail("scene object scale contains an invalid number or type");
+            if(!readVector(state_,-1,"color",object.material.baseColor))
+                return fail("scene object color contains an invalid number or type");
+            if(!readNumber(state_,-1,"roughness",object.material.roughness))
+                return fail("scene object roughness must be finite");
+            if(!readNumber(state_,-1,"metallic",object.material.metallic))
+                return fail("scene object metallic must be finite");
+            if(!readVector(state_,-1,"velocity",object.movePerSecond))
+                return fail("scene object velocity contains an invalid number or type");
+            if(!readVector(state_,-1,"rotation_speed",object.rotatePerSecondDegrees))
+                return fail("scene object rotation_speed contains an invalid number or type");
+            object.spin=readBool(state_,-1,"spin",false);
+            object.collisionEnabled=readBool(state_,-1,"collision",false);
+            object.textureName=readString(state_,-1,"texture",{});
+            object.scale.x=std::clamp(object.scale.x,0.01f,100.0f);
+            object.scale.y=std::clamp(object.scale.y,0.01f,100.0f);
+            object.scale.z=std::clamp(object.scale.z,0.01f,100.0f);
+            object.material.roughness=std::clamp(object.material.roughness,0.0f,1.0f);
+            object.material.metallic=std::clamp(object.material.metallic,0.0f,1.0f);
+            object.material.baseColor.x=std::clamp(object.material.baseColor.x,0.0f,1.0f);
+            object.material.baseColor.y=std::clamp(object.material.baseColor.y,0.0f,1.0f);
+            object.material.baseColor.z=std::clamp(object.material.baseColor.z,0.0f,1.0f);
+            if(!parsed.addObject(std::move(object)))
+                return fail("scene.lua contains a duplicate object id");
             lua_pop(state_,1);
         }
     }
     lua_pop(state_,1);
+
     lua_getfield(state_,root,"keymap");
-    if(lua_istable(state_,-1)){
+    if(!lua_isnil(state_,-1)&&!lua_istable(state_,-1))
+        return fail("scene.keymap must be an array");
+    if(lua_istable(state_,-1)) {
         const int map=lua_absindex(state_,-1);
         const std::size_t count=std::min<std::size_t>(lua_rawlen(state_,map),parsed.keyMap.size());
-        for(std::size_t i=0;i<count;++i){
+        for(std::size_t i=0;i<count;++i) {
             lua_rawgeti(state_,map,static_cast<lua_Integer>(i+1));
-            if(lua_istable(state_,-1)){
-                parsed.keyMap[i].keyName=readString(state_,-1,"key",parsed.keyMap[i].keyName);
-                readNumber(state_,-1,"x",parsed.keyMap[i].x);readNumber(state_,-1,"y",parsed.keyMap[i].y);
-                parsed.keyMap[i].x=std::clamp(parsed.keyMap[i].x,0.0f,1.0f);
-                parsed.keyMap[i].y=std::clamp(parsed.keyMap[i].y,0.0f,1.0f);
-            }
+            if(!lua_istable(state_,-1))
+                return fail("every scene.keymap entry must be a table");
+            parsed.keyMap[i].keyName=readString(state_,-1,"key",parsed.keyMap[i].keyName);
+            if(!readNumber(state_,-1,"x",parsed.keyMap[i].x)||
+               !readNumber(state_,-1,"y",parsed.keyMap[i].y))
+                return fail("scene.keymap coordinates must be finite numbers");
+            parsed.keyMap[i].x=std::clamp(parsed.keyMap[i].x,0.0f,1.0f);
+            parsed.keyMap[i].y=std::clamp(parsed.keyMap[i].y,0.0f,1.0f);
             lua_pop(state_,1);
         }
     }
-    lua_pop(state_,1);lua_pop(state_,1);
-    if(parsed.objects.empty()){if(error)*error="scene.lua must contain at least one object";return false;}
-    output=std::move(parsed);if(error) error->clear();
+    lua_pop(state_,1);
+    lua_pop(state_,1);
+
+    if(parsed.objects.empty()) return fail("scene.lua must contain at least one object");
+    if(!parsed.hasValidHierarchy()) return fail("scene.lua contains an invalid object parent hierarchy");
+    output=std::move(parsed);
+    if(error) error->clear();
     return true;
 }
 bool LuaRuntime::loadScript(const std::string& source,std::string* error) {
@@ -282,7 +349,7 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
     for(const auto& key:scene.keyMap)out<<"    {key="<<quote(key.keyName)<<", x="<<key.x<<", y="<<key.y<<"},\n";
     out<<"  },\n  objects = {\n";
     for(const auto& o:scene.objects){
-        out<<"    {type="<<quote(typeName(o.type))<<", name="<<quote(o.name)<<", position=";writeVector(out,o.position);
+        out<<"    {id="<<o.id<<", parent="<<o.parentId<<", type="<<quote(typeName(o.type))<<", name="<<quote(o.name)<<", position=";writeVector(out,o.position);
         out<<", rotation=";writeVector(out,o.rotationDegrees);out<<", scale=";writeVector(out,o.scale);
         out<<", color=";writeVector(out,o.material.baseColor);
         out<<", roughness="<<o.material.roughness<<", metallic="<<o.material.metallic<<", velocity=";writeVector(out,o.movePerSecond);

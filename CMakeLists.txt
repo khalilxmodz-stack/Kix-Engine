@@ -34,7 +34,7 @@ if(UNIX)
     target_link_libraries(kix_lua PUBLIC m)
 endif()
 add_library(kix_core STATIC
-    src/kix/core/Engine.cpp src/kix/core/Node.cpp src/kix/core/Scene.cpp
+    src/kix/core/Engine.cpp src/kix/core/Node.cpp
     src/kix/core/LegacySceneImporter.cpp src/kix/physics/PhysicsWorld.cpp
     src/kix/script/LuaRuntime.cpp src/kix/render/Mesh.cpp)
 add_library(Kix::Core ALIAS kix_core)

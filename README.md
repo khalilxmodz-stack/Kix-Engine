@@ -17,7 +17,8 @@
 - Toolbar buttons, primitive tiles, Inspector actions and in-game touch buttons have larger touch targets.
 - Generated cubemap is now drawn as a skybox and also feeds environment reflections.
 - Primitive meshes include UV coordinates. The PBR material shader can sample named PPM textures with mipmaps.
-- Scene saves retain camera, object transforms, colors, material settings, textures, physics flags, key mapping and skybox state.
+- Scene saves retain camera, stable object IDs and parent IDs, transforms, colors, material settings, textures, physics flags, key mapping and skybox state.
+- Older 0.8.x `scene.lua` files without IDs remain compatible: IDs are assigned on load and persisted on the next save.
 
 ## Lua scene example
 
@@ -73,6 +74,12 @@ end
 | `Kix.log("message")` | Write a message to Android/native logs. |
 
 The current bridge is intentionally small and controls the selected object. A full Entity/Component scripting API is planned for a later version.
+
+## Scene model
+
+`SceneDocument` is the single scene data model shared by the engine scene registry, Android editor, Lua loader, physics and renderer. `Scene` remains as a source-compatible type alias. Every object has a stable 32-bit `id` and an optional `parent` ID; missing IDs in older scene files are assigned automatically. Parent references, duplicate IDs and cycles are validated when loading.
+
+The standalone `Node` helper remains available, but it is no longer a competing scene container used by `Engine`.
 
 ## Textures
 
