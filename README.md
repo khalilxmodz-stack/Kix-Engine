@@ -16,7 +16,7 @@ The top bar contains **KEY MAP**, **MOVE**, **SAVE** and **RUN/STOP**. There is 
 
 ### Transforming objects
 
-Select an object, enable **MOVE**, and drag the red X, green Y or blue Z handle. The touch hit area extends beyond the thin rendered axis line to make selection easier. Inspector axis buttons remain available for precise adjustments.
+Select an object and drag the red X, green Y or blue Z handle directly; the arrows work even when **MOVE** is not toggled. The MOVE button remains available for axis-guided free-space movement. The touch hit area extends beyond the thin rendered axis line to make selection easier. Inspector axis buttons remain available for precise adjustments.
 
 Object picking currently uses a projected screen-space radius around each object's center. It is deliberately simple and is not yet ray/triangle mesh picking.
 
