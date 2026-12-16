@@ -1,8 +1,9 @@
 #pragma once
-#include "kix/script/KixScript.hpp"
+#include "kix/core/SceneDocument.hpp"
 #include "kix/math/Matrix4.hpp"
 #include <array>
 #include <string>
+#include <unordered_map>
 namespace kix {
 class GLES3Renderer {
 public:
@@ -11,11 +12,13 @@ public:
     GLES3Renderer(const GLES3Renderer&)=delete;
     GLES3Renderer& operator=(const GLES3Renderer&)=delete;
     bool initialize(std::string* error=nullptr);
+    bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
     void resize(int width,int height);
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
                       bool moveMode,bool running,bool keyMapMode,bool colorPaletteMode,
                       int selectedKeyMapButton,const std::array<bool,16>& keyMapPressed,
+                      float joystickX,float joystickY,bool joystickActive,
                       bool draggingPrimitive,int primitiveType,float pointerX,float pointerY);
     int editorActionAt(float x,float y) const noexcept;
     int keyMapButtonAt(const SceneDocument& scene,float x,float y) const noexcept;
@@ -26,9 +29,9 @@ public:
     void dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,int axis,
                              float previousX,float previousY,float currentX,float currentY) const noexcept;
     Vector3 screenToGround(const SceneDocument& scene,float x,float y) const noexcept;
-    int leftPanelWidth() const noexcept { return 142; }
+    int leftPanelWidth() const noexcept { return 160; }
     int rightPanelWidth() const noexcept;
-    int toolbarHeight() const noexcept { return 42; }
+    int toolbarHeight() const noexcept { return 50; }
     int viewportTop() const noexcept { return toolbarHeight(); }
     void shutdown() noexcept;
 private:
@@ -39,17 +42,22 @@ private:
     bool createShadowMap(std::string* error);
     void renderShadowMap(const SceneDocument& scene,float elapsedSeconds);
     void drawGround(const SceneDocument& scene);
+    void drawSkybox(const SceneDocument& scene);
     void drawTransformGizmo(const SceneDocument& scene,int selectedIndex,int activeAxis);
     bool worldToScreen(const SceneDocument& scene,const Vector3& point,float& x,float& y) const noexcept;
     unsigned int program_{0};
+    unsigned int skyboxProgram_{0};
     unsigned int uiProgram_{0},uiVertexArray_{0},uiVertexBuffer_{0};
     unsigned int gridProgram_{0},gridVertexArray_{0},gridVertexBuffer_{0};
     unsigned int shadowProgram_{0},shadowFramebuffer_{0},shadowTexture_{0},environmentCube_{0};
     int gridViewProjectionLocation_{-1};
+    int skyboxViewProjectionLocation_{-1},skyboxEnvironmentLocation_{-1};
+    int albedoTextureLocation_{-1},hasTextureLocation_{-1};
     int shadowModelLocation_{-1},shadowViewProjectionLocation_{-1};
     int lightViewProjectionLocation_{-1},shadowMapLocation_{-1},environmentMapLocation_{-1};
     int shadowsEnabledLocation_{-1};
     std::array<GpuMesh,4> meshes_{};
+    std::unordered_map<std::string,unsigned int> textures_;
     int mvpLocation_{-1},modelLocation_{-1},colorLocation_{-1};
     int roughnessLocation_{-1},metallicLocation_{-1},cameraLocation_{-1};
     Matrix4 projection_{Matrix4::identity()};
