@@ -489,7 +489,7 @@ void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeco
     const auto render=[&](const SceneObjectSpec& o){const std::size_t i=static_cast<std::size_t>(o.type);if(i>=meshes_.size()||!meshes_[i].vao)return;
         const Matrix4 model=modelFor(o,elapsedSeconds);glUniformMatrix4fv(shadowModelLocation_,1,GL_FALSE,model.data());
         glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
-    if(!scene.objects.empty())for(const auto& o:scene.objects)render(o);else for(const auto& o:scene.cubes)render(o);
+    for(const auto& object:scene.objects)render(object);
     glBindVertexArray(0);glUseProgram(0);glDisable(GL_POLYGON_OFFSET_FILL);glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
 void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
