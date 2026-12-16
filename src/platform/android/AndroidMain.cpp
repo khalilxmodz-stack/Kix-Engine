@@ -1,6 +1,8 @@
 #include <android/asset_manager.h>
 #include <android/input.h>
+#include <android/keycodes.h>
 #include <android/log.h>
+#include <android/native_activity.h>
 #include <android_native_app_glue.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -26,12 +28,15 @@ struct AppState {
     kix::SceneDocument scene;
     bool rendererReady{false};
     bool moveMode{false};
-    bool inspectorVisible{true};
     bool touchActive{false};
+    bool draggingPrimitive{false};
+    bool nameEditing{false};
     float lastX{0.0f},lastY{0.0f};
     float downX{0.0f},downY{0.0f};
+    float pointerX{0.0f},pointerY{0.0f};
     float pinchDistance{0.0f};
     int pressedAction{-1};
+    int draggedPrimitiveType{-1};
     int selectedIndex{-1};
     int activeAxis{0};
     timespec start{};
@@ -56,7 +61,6 @@ std::string readFile(const std::string& path) {
     content<<input.rdbuf();
     return content.str();
 }
-
 bool saveScene(const AppState& state) {
     if(state.savePath.empty()) return false;
     const std::string temporary=state.savePath+".tmp";
@@ -72,14 +76,12 @@ bool saveScene(const AppState& state) {
             return false;
         }
     }
-    // POSIX rename replaces the destination atomically on Android/Linux.
     if(std::rename(temporary.c_str(),state.savePath.c_str())!=0) {
         std::remove(temporary.c_str());
         return false;
     }
     return true;
 }
-
 float pointerDistance(const AInputEvent* event) {
     if(AMotionEvent_getPointerCount(event)<2) return 0.0f;
     const float dx=AMotionEvent_getX(event,0)-AMotionEvent_getX(event,1);
@@ -91,36 +93,34 @@ kix::SceneObjectSpec* selectedObject(AppState& state) {
         return nullptr;
     return &state.scene.objects[static_cast<std::size_t>(state.selectedIndex)];
 }
-void selectNext(AppState& state) {
-    if(state.scene.objects.empty()) { state.selectedIndex=-1; return; }
-    state.selectedIndex=(state.selectedIndex+1)%static_cast<int>(state.scene.objects.size());
+void selectObject(AppState& state,int index) {
+    if(index>=0&&index<static_cast<int>(state.scene.objects.size()))
+        state.selectedIndex=index;
 }
-void addPrimitive(AppState& state,kix::PrimitiveType type,const char* baseName) {
+void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position) {
     kix::SceneObjectSpec object;
-    object.type=type;
+    object.type=static_cast<kix::PrimitiveType>(std::clamp(primitiveType,0,3));
     const std::size_t number=state.scene.objects.size()+1U;
+    const char* baseName=primitiveType==1?"Sphere":(primitiveType==2?"Plane":
+                        (primitiveType==3?"Cylinder":"Cube"));
     object.name=std::string(baseName)+" "+std::to_string(number);
-    const float x=static_cast<float>(static_cast<int>(number%3U)-1)*1.65f;
-    const float z=-static_cast<float>((number-1U)/3U)*1.5f;
-    object.position={x,0.0f,z};
-    if(type==kix::PrimitiveType::Plane) {
-        object.scale={1.35f,1.0f,1.35f};
-        object.material.baseColor={0.25f,0.55f,0.32f};
-    } else if(type==kix::PrimitiveType::Sphere) {
+    object.position=position;
+    if(object.type==kix::PrimitiveType::Plane) {
+        object.scale={1.5f,1.0f,1.5f};
+        object.material.baseColor={0.27f,0.57f,0.36f};
+    } else if(object.type==kix::PrimitiveType::Sphere) {
         object.material.baseColor={0.30f,0.68f,0.98f};
-        object.material.roughness=0.28f;
-    } else if(type==kix::PrimitiveType::Cylinder) {
-        object.material.baseColor={0.95f,0.57f,0.20f};
+        object.material.roughness=0.24f;
+    } else if(object.type==kix::PrimitiveType::Cylinder) {
+        object.material.baseColor={0.96f,0.56f,0.20f};
     } else {
-        object.material.baseColor={0.95f,0.34f,0.31f};
+        object.material.baseColor={0.95f,0.35f,0.31f};
     }
     state.scene.objects.push_back(object);
     state.selectedIndex=static_cast<int>(state.scene.objects.size())-1;
 }
-
-float clampUnit(float value) { return std::clamp(value,0.0f,1.0f); }
 void adjustSelected(AppState& state,int action) {
-    kix::SceneObjectSpec* object=selectedObject(state);
+    auto* object=selectedObject(state);
     if(action>=150&&action<=152) {
         state.activeAxis=action-150;
         return;
@@ -149,46 +149,89 @@ void adjustSelected(AppState& state,int action) {
         else object->scale.z=std::clamp(object->scale.z+delta,0.05f,50.0f);
     } else if(action>=130&&action<=133) {
         const float delta=(action%2==0)?-0.05f:0.05f;
-        if(action<132) object->material.roughness=clampUnit(object->material.roughness+delta);
-        else object->material.metallic=clampUnit(object->material.metallic+delta);
+        if(action<132) object->material.roughness=std::clamp(object->material.roughness+delta,0.0f,1.0f);
+        else object->material.metallic=std::clamp(object->material.metallic+delta,0.0f,1.0f);
     } else if(action>=140&&action<=145) {
         const int channel=(action-140)/2;
         const float delta=((action-140)%2==0)?-0.05f:0.05f;
-        if(channel==0) object->material.baseColor.x=clampUnit(object->material.baseColor.x+delta);
-        else if(channel==1) object->material.baseColor.y=clampUnit(object->material.baseColor.y+delta);
-        else object->material.baseColor.z=clampUnit(object->material.baseColor.z+delta);
+        if(channel==0) object->material.baseColor.x=std::clamp(object->material.baseColor.x+delta,0.0f,1.0f);
+        else if(channel==1) object->material.baseColor.y=std::clamp(object->material.baseColor.y+delta,0.0f,1.0f);
+        else object->material.baseColor.z=std::clamp(object->material.baseColor.z+delta,0.0f,1.0f);
     }
 }
-void handleEditorAction(AppState& state,int action) {
-    switch(action) {
-        case 0: addPrimitive(state,kix::PrimitiveType::Cube,"Cube"); break;
-        case 1: addPrimitive(state,kix::PrimitiveType::Sphere,"Sphere"); break;
-        case 2: addPrimitive(state,kix::PrimitiveType::Plane,"Plane"); break;
-        case 3: addPrimitive(state,kix::PrimitiveType::Cylinder,"Cylinder"); break;
-        case 4: selectNext(state); break;
-        case 5: state.moveMode=!state.moveMode; break;
-        case 6: state.inspectorVisible=!state.inspectorVisible; break;
-        case 7:
-            if(saveScene(state)) KIX_LOGI("Scene saved to %s",state.savePath.c_str());
-            else KIX_LOGE("Could not save scene to %s",state.savePath.c_str());
-            break;
-        default: adjustSelected(state,action); break;
-    }
+void renameSelected(AppState& state) {
+    if(!selectedObject(state)) return;
+    state.nameEditing=true;
 }
-
+void handleEditorAction(android_app* app,AppState& state,int action) {
+    if(action>=10&&action<=13) {
+        const int type=action-10;
+        const int width=ANativeWindow_getWidth(app->window);
+        const int height=ANativeWindow_getHeight(app->window);
+        const float px=static_cast<float>(width-state.renderer.rightPanelWidth()-state.renderer.leftPanelWidth())*0.5f+
+                       static_cast<float>(state.renderer.leftPanelWidth());
+        const float py=static_cast<float>(height)*0.5f;
+        addPrimitive(state,type,state.renderer.screenToGround(state.scene,px,py));
+        return;
+    }
+    if(action>=50&&action<100) {
+        selectObject(state,action-50);
+        return;
+    }
+    if(action==80) {
+        renameSelected(state);
+        ANativeActivity_showSoftInput(app->activity,ANATIVEACTIVITY_SHOW_SOFT_INPUT_IMPLICIT);
+        return;
+    }
+    if(action==1) {
+        if(saveScene(state)) KIX_LOGI("Scene saved");
+        else KIX_LOGE("Could not save scene");
+        return;
+    }
+    if(action==2) {
+        state.moveMode=!state.moveMode;
+        return;
+    }
+    if(action>=100) adjustSelected(state,action);
+}
 int32_t onInput(android_app* app,AInputEvent* event) {
     auto* state=static_cast<AppState*>(app->userData);
-    if(!state||AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady) return 0;
+    if(!state||!event) return 0;
+    if(AInputEvent_getType(event)==AINPUT_EVENT_TYPE_KEY) {
+        if(!state->nameEditing||AKeyEvent_getAction(event)!=AKEY_EVENT_ACTION_UP) return 0;
+        auto* object=selectedObject(*state);
+        if(!object) { state->nameEditing=false; return 0; }
+        const int key=AKeyEvent_getKeyCode(event);
+        if(key==AKEYCODE_ENTER||key==AKEYCODE_NUMPAD_ENTER) {
+            state->nameEditing=false;
+            ANativeActivity_hideSoftInput(app->activity,ANATIVEACTIVITY_HIDE_SOFT_INPUT_NOT_ALWAYS);
+            saveScene(*state);
+            return 1;
+        }
+        if(key==AKEYCODE_DEL||key==AKEYCODE_FORWARD_DEL) {
+            if(!object->name.empty()) object->name.pop_back();
+            return 1;
+        }
+        const int unicode=AKeyEvent_getUnicodeChar(event,AKeyEvent_getMetaState(event));
+        if(unicode>=32&&unicode<127&&object->name.size()<28U)
+            object->name.push_back(static_cast<char>(unicode));
+        return 1;
+    }
+    if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady) return 0;
     const int action=AMotionEvent_getAction(event)&AMOTION_EVENT_ACTION_MASK;
     const float x=AMotionEvent_getX(event,0);
     const float y=AMotionEvent_getY(event,0);
     const std::size_t pointerCount=AMotionEvent_getPointerCount(event);
+    const float viewLeft=static_cast<float>(state->renderer.leftPanelWidth());
+    const float viewRight=static_cast<float>(ANativeWindow_getWidth(app->window)-state->renderer.rightPanelWidth());
 
     if(action==AMOTION_EVENT_ACTION_DOWN) {
         state->touchActive=true;
-        state->lastX=state->downX=x;
-        state->lastY=state->downY=y;
-        state->pressedAction=state->renderer.editorActionAt(x,y,state->inspectorVisible);
+        state->lastX=state->downX=state->pointerX=x;
+        state->lastY=state->downY=state->pointerY=y;
+        state->pressedAction=state->renderer.editorActionAt(x,y);
+        state->draggingPrimitive=state->pressedAction>=10&&state->pressedAction<=13;
+        state->draggedPrimitiveType=state->draggingPrimitive?state->pressedAction-10:-1;
         state->pinchDistance=pointerDistance(event);
         return 1;
     }
@@ -197,21 +240,24 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         return 1;
     }
     if(action==AMOTION_EVENT_ACTION_MOVE&&state->touchActive) {
+        state->pointerX=x;
+        state->pointerY=y;
         if(pointerCount>=2U) {
             const float distance=pointerDistance(event);
             if(state->pinchDistance>0.0f&&distance>0.0f)
                 state->scene.camera.zoom((state->pinchDistance-distance)*0.003f);
             state->pinchDistance=distance;
+        } else if(state->draggingPrimitive) {
+            // The ghost preview follows the finger. The object is created on drop.
         } else {
             const float dx=x-state->lastX;
             const float dy=y-state->lastY;
-            const bool inInspector=state->inspectorVisible&&
-                state->downY>=static_cast<float>(state->renderer.inspectorPanelTop());
-            const bool inToolbar=state->downY<=static_cast<float>(state->renderer.toolbarHeight());
-            if(!inInspector&&!inToolbar) {
+            const bool inViewport=state->downX>=viewLeft&&state->downX<viewRight&&
+                                  state->downY>=static_cast<float>(state->renderer.viewportTop());
+            if(inViewport) {
                 if(state->moveMode) {
                     if(auto* object=selectedObject(*state)) {
-                        const float amount=0.010f;
+                        const float amount=0.012f;
                         if(state->activeAxis==0) object->position.x+=dx*amount;
                         else if(state->activeAxis==1) object->position.y-=dy*amount;
                         else object->position.z+=dx*amount;
@@ -230,12 +276,25 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         return 1;
     }
     if(action==AMOTION_EVENT_ACTION_UP||action==AMOTION_EVENT_ACTION_CANCEL) {
-        if(action==AMOTION_EVENT_ACTION_UP&&state->pressedAction>=0&&
-           std::abs(x-state->downX)<18.0f&&std::abs(y-state->downY)<18.0f) {
-            handleEditorAction(*state,state->pressedAction);
+        if(action==AMOTION_EVENT_ACTION_UP) {
+            if(state->draggingPrimitive) {
+                if(x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop())) {
+                    const kix::Vector3 position=state->renderer.screenToGround(state->scene,x,y);
+                    addPrimitive(*state,state->draggedPrimitiveType,position);
+                }
+            } else if(state->pressedAction>=0&&std::abs(x-state->downX)<18.0f&&
+                      std::abs(y-state->downY)<18.0f) {
+                handleEditorAction(app,*state,state->pressedAction);
+            } else if(state->pressedAction<0&&state->downX>=viewLeft&&state->downX<viewRight&&
+                      state->downY>=static_cast<float>(state->renderer.viewportTop())) {
+                const int picked=state->renderer.pickObject(state->scene,0.0f,x,y);
+                if(picked>=0) selectObject(*state,picked);
+            }
         }
         state->touchActive=false;
         state->pressedAction=-1;
+        state->draggingPrimitive=false;
+        state->draggedPrimitiveType=-1;
         state->pinchDistance=0.0f;
         return 1;
     }
@@ -254,7 +313,6 @@ void releaseGraphics(AppState& state) {
     state.context=EGL_NO_CONTEXT;
     state.surface=EGL_NO_SURFACE;
 }
-
 bool initializeGraphics(android_app* app,AppState& state) {
     if(state.display!=EGL_NO_DISPLAY) return true;
     state.display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -282,16 +340,14 @@ bool initializeGraphics(android_app* app,AppState& state) {
     std::string error;
     if(!state.renderer.initialize(&error)) {
         KIX_LOGE("Renderer initialization failed: %s",error.c_str());
-        releaseGraphics(state);
-        return false;
+        releaseGraphics(state); return false;
     }
     state.rendererReady=true;
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
-    KIX_LOGI("OpenGL ES 3.0 scene editor initialized (%d x %d)",width,height);
+    KIX_LOGI("Kix 3D editor initialized (%d x %d)",width,height);
     return true;
 }
-
 void handleCommand(android_app* app,int32_t command) {
     auto* state=static_cast<AppState*>(app->userData);
     if(!state) return;
@@ -348,8 +404,9 @@ void android_main(android_app* app) {
         if(app->destroyRequested) break;
         if(state.rendererReady&&state.display!=EGL_NO_DISPLAY) {
             state.renderer.draw(state.scene,elapsed(state.start));
-            state.renderer.drawEditorUI(selectedObject(state),state.selectedIndex,state.moveMode,
-                                         state.inspectorVisible,state.activeAxis);
+            state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
+                                         state.draggingPrimitive,state.draggedPrimitiveType,
+                                         state.pointerX,state.pointerY);
             if(!eglSwapBuffers(state.display,state.surface))
                 KIX_LOGE("eglSwapBuffers failed: 0x%x",eglGetError());
         }

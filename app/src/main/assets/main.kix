@@ -1,36 +1,26 @@
-# KixScript 0.3 - objects, materials, animation, and camera.
-scene "Kix First World"
-camera_position 0 3 10
+# KixScript 0.5 - an infinite grid world with movable objects.
+scene "Kix Creator World"
+camera_position 0 4.2 12
 camera_target 0 0 0
 
-plane "Ground"
-position 0 -1.35 0
-scale 5 1 5
-color 0.22 0.38 0.28
-material 0.92 0.0
-end
-
-cube "First Cube"
-position -1.3 0 0
+cube "Blue Cube"
+position -1.4 0 0
 rotation 18 25 0
-scale 0.85 0.85 0.85
-color 0.22 0.68 1.0
-material 0.38 0.05
-spin true
+scale 0.9 0.9 0.9
+color 0.22 0.62 0.96
+material 0.32 0.08
 end
 
-sphere "Blue Sphere"
-position 1.2 0 0
-scale 0.85 0.85 0.85
-color 0.28 0.62 1.0
-material 0.22 0.18
-move 0 0.18 0
-rotate_speed 0 24 0
+sphere "Reflection Sphere"
+position 1.1 0 0
+scale 0.92 0.92 0.92
+color 0.84 0.88 0.96
+material 0.12 0.82
 end
 
 cylinder "Orange Cylinder"
-position 3.1 0 0
-scale 0.65 0.9 0.65
-color 1.0 0.48 0.16
-material 0.48 0.32
+position 3.4 0 0
+scale 0.68 1.0 0.68
+color 0.96 0.48 0.16
+material 0.42 0.18
 end

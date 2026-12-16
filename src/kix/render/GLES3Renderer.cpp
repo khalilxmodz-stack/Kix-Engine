@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,6 @@ GLuint compileShader(GLenum type,const char* source,std::string* error) {
     }
     return shader;
 }
-
 GLuint linkProgram(const char* vertexSource,const char* fragmentSource,std::string* error) {
     const GLuint vertex=compileShader(GL_VERTEX_SHADER,vertexSource,error);
     if(!vertex) return 0;
@@ -55,6 +55,7 @@ GLuint linkProgram(const char* vertexSource,const char* fragmentSource,std::stri
 }
 
 struct UiVertex { float x,y,r,g,b,a; };
+struct GridVertex { float x,y,z,r,g,b; };
 using Glyph=std::array<std::uint8_t,7>;
 Glyph glyph(char c) {
     switch(c) {
@@ -100,8 +101,13 @@ Glyph glyph(char c) {
         default: return {0,0,0,0,0,0,0};
     }
 }
+std::string upper(std::string value) {
+    for(char& c:value) if(c>='a'&&c<='z') c=static_cast<char>(c-'a'+'A');
+    return value;
+}
 void addRect(std::vector<UiVertex>& out,float x,float y,float w,float h,
              float r,float g,float b,float a,int screenWidth,int screenHeight) {
+    if(w<=0.0f||h<=0.0f) return;
     const float left=2.0f*x/static_cast<float>(screenWidth)-1.0f;
     const float right=2.0f*(x+w)/static_cast<float>(screenWidth)-1.0f;
     const float top=1.0f-2.0f*y/static_cast<float>(screenHeight);
@@ -113,7 +119,7 @@ void addRect(std::vector<UiVertex>& out,float x,float y,float w,float h,
 void addText(std::vector<UiVertex>& out,const std::string& value,float x,float y,
              float scale,float r,float g,float b,int screenWidth,int screenHeight) {
     float cursor=x;
-    for(char c:value) {
+    for(char c:upper(value)) {
         const Glyph rows=glyph(c);
         for(int row=0;row<7;++row) {
             for(int col=0;col<5;++col) {
@@ -133,10 +139,22 @@ std::string vectorLabel(const char* prefix,const Vector3& value) {
                   static_cast<double>(value.x),static_cast<double>(value.y),static_cast<double>(value.z));
     return text;
 }
+const char* typeLabel(int type) {
+    switch(type) {
+        case 1: return "SPHERE";
+        case 2: return "PLANE";
+        case 3: return "CYLINDER";
+        default: return "CUBE";
+    }
+}
+}
+
+int GLES3Renderer::rightPanelWidth() const noexcept {
+    return std::min(230,std::max(184,width_/3));
 }
 
 bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
-    if(!mesh.valid()||mesh.indices.size()>static_cast<std::size_t>(INT32_MAX)) return false;
+    if(!mesh.valid()||mesh.indices.size()>static_cast<std::size_t>(INT_MAX)) return false;
     std::vector<float> vertexData;
     vertexData.reserve(mesh.vertices.size()*6U);
     for(const Vertex& vertex:mesh.vertices) {
@@ -162,7 +180,6 @@ bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
     target.indexCount=static_cast<int>(mesh.indices.size());
     return glGetError()==GL_NO_ERROR;
 }
-
 void GLES3Renderer::shutdownMesh(GpuMesh& mesh) noexcept {
     if(mesh.indexBuffer) glDeleteBuffers(1,&mesh.indexBuffer);
     if(mesh.vertexBuffer) glDeleteBuffers(1,&mesh.vertexBuffer);
@@ -186,45 +203,29 @@ bool GLES3Renderer::initialize(std::string* error) {
         "uniform vec3 uColor; uniform vec3 uCameraPosition;"
         "uniform float uRoughness; uniform float uMetallic; out vec4 outColor;\n"
         "const float PI=3.14159265359;\n"
-        "vec3 fresnelSchlick(float cosTheta,vec3 F0){"
-        "return F0+(1.0-F0)*pow(clamp(1.0-cosTheta,0.0,1.0),5.0); }\n"
-        "float distributionGGX(vec3 N,vec3 H,float roughness){"
-        "float a=roughness*roughness; float a2=a*a; float n=max(dot(N,H),0.0);"
-        "float d=n*n*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }\n"
-        "float geometrySchlick(float n,float roughness){"
-        "float r=roughness+1.0; float k=(r*r)/8.0;"
-        "return n/max(n*(1.0-k)+k,0.0001); }\n"
-        "vec3 environmentColor(vec3 direction){"
-        "float h=clamp(direction.y*0.5+0.5,0.0,1.0);"
-        "vec3 sky=mix(vec3(0.055,0.075,0.12),vec3(0.24,0.48,0.78),pow(h,0.72));"
-        "vec3 ground=mix(vec3(0.035,0.030,0.026),vec3(0.14,0.16,0.18),clamp(direction.y+1.0,0.0,1.0));"
-        "vec3 env=direction.y>=0.0?sky:ground;"
-        "vec3 sunDir=normalize(vec3(0.45,0.82,0.36));"
-        "float sun=pow(max(dot(normalize(direction),sunDir),0.0),420.0);"
-        "return env+vec3(5.5,4.5,3.2)*sun; }\n"
-        "void main(){"
-        "vec3 N=normalize(vWorldNormal);"
-        "vec3 V=normalize(uCameraPosition-vWorldPosition);"
-        "vec3 L=normalize(vec3(0.45,0.82,0.36));"
-        "vec3 H=normalize(V+L);"
-        "float roughness=clamp(uRoughness,0.045,1.0);"
-        "float metallic=clamp(uMetallic,0.0,1.0);"
-        "float nDotL=max(dot(N,L),0.0);"
-        "float nDotV=max(dot(N,V),0.001);"
-        "vec3 F0=mix(vec3(0.04),uColor,metallic);"
-        "vec3 F=fresnelSchlick(max(dot(H,V),0.0),F0);"
-        "float D=distributionGGX(N,H,roughness);"
-        "float G=geometrySchlick(nDotV,roughness)*geometrySchlick(nDotL,roughness);"
-        "vec3 specular=(D*G*F)/max(4.0*nDotV*nDotL,0.001);"
-        "vec3 kD=(vec3(1.0)-F)*(1.0-metallic);"
-        "vec3 direct=(kD*uColor/PI+specular)*vec3(4.1,3.85,3.45)*nDotL;"
-        "vec3 ambientDiffuse=environmentColor(N)*uColor*(1.0-metallic)*0.24;"
-        "vec3 reflected=reflect(-V,N);"
-        "vec3 envSpec=environmentColor(reflected)*fresnelSchlick(nDotV,F0)*(1.0-roughness*0.72);"
-        "vec3 color=direct+ambientDiffuse+envSpec*0.42;"
-        "color=color/(color+vec3(1.0));"
-        "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));"
-        "outColor=vec4(color,1.0); }\n";
+        "vec3 fresnelSchlick(float c,vec3 f0){return f0+(1.0-f0)*pow(clamp(1.0-c,0.0,1.0),5.0);}\n"
+        "float distributionGGX(vec3 N,vec3 H,float r){float a=r*r;float a2=a*a;"
+        "float n=max(dot(N,H),0.0);float d=n*n*(a2-1.0)+1.0;return a2/max(PI*d*d,0.0001);}\n"
+        "float geometrySchlick(float n,float r){float k=(r+1.0)*(r+1.0)/8.0;"
+        "return n/max(n*(1.0-k)+k,0.0001);}\n"
+        "vec3 envColor(vec3 d){float h=clamp(d.y*0.5+0.5,0.0,1.0);"
+        "vec3 sky=mix(vec3(0.28,0.42,0.58),vec3(0.62,0.78,0.96),pow(h,0.72));"
+        "vec3 ground=mix(vec3(0.18,0.20,0.22),vec3(0.48,0.52,0.56),clamp(d.y+1.0,0.0,1.0));"
+        "vec3 env=d.y>=0.0?sky:ground;vec3 sunDir=normalize(vec3(0.45,0.82,0.36));"
+        "float sun=pow(max(dot(normalize(d),sunDir),0.0),260.0);"
+        "return env+vec3(4.8,4.3,3.6)*sun;}\n"
+        "void main(){vec3 N=normalize(vWorldNormal);vec3 V=normalize(uCameraPosition-vWorldPosition);"
+        "vec3 L=normalize(vec3(0.45,0.82,0.36));vec3 H=normalize(V+L);"
+        "float r=clamp(uRoughness,0.045,1.0);float m=clamp(uMetallic,0.0,1.0);"
+        "float nl=max(dot(N,L),0.0);float nv=max(dot(N,V),0.001);"
+        "vec3 f0=mix(vec3(0.04),uColor,m);vec3 F=fresnelSchlick(max(dot(H,V),0.0),f0);"
+        "float D=distributionGGX(N,H,r);float G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
+        "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001);vec3 kd=(1.0-F)*(1.0-m);"
+        "vec3 direct=(kd*uColor/PI+spec)*vec3(2.7,2.55,2.35)*nl;"
+        "vec3 ambient=envColor(N)*uColor*(1.0-m)*0.46;"
+        "vec3 reflected=reflect(-V,N);vec3 envSpec=envColor(reflected)*fresnelSchlick(nv,f0)*(1.0-r*0.72);"
+        "vec3 color=direct+ambient+envSpec*0.32;color=color/(color+vec3(1.0));"
+        "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
     program_=linkProgram(vertexSource,fragmentSource,error);
     if(!program_) return false;
     mvpLocation_=glGetUniformLocation(program_,"uMvp");
@@ -240,19 +241,17 @@ bool GLES3Renderer::initialize(std::string* error) {
     for(std::size_t i=0;i<sourceMeshes.size();++i) {
         if(!uploadMesh(meshes_[i],sourceMeshes[i])) {
             if(error) *error="Could not upload primitive mesh to OpenGL";
-            shutdown();
-            return false;
+            shutdown(); return false;
         }
     }
 
     static const char* uiVertex=
         "#version 300 es\n"
-        "layout(location=0) in vec2 aPosition; layout(location=1) in vec4 aColor;"
-        "out vec4 vColor; void main(){ gl_Position=vec4(aPosition,0.0,1.0); vColor=aColor; }\n";
+        "layout(location=0) in vec2 aPosition;layout(location=1) in vec4 aColor;"
+        "out vec4 vColor;void main(){gl_Position=vec4(aPosition,0.0,1.0);vColor=aColor;}\n";
     static const char* uiFragment=
         "#version 300 es\n"
-        "precision mediump float; in vec4 vColor; out vec4 outColor;"
-        "void main(){ outColor=vColor; }\n";
+        "precision mediump float;in vec4 vColor;out vec4 outColor;void main(){outColor=vColor;}\n";
     uiProgram_=linkProgram(uiVertex,uiFragment,error);
     if(!uiProgram_) { shutdown(); return false; }
     glGenVertexArrays(1,&uiVertexArray_);
@@ -267,6 +266,27 @@ bool GLES3Renderer::initialize(std::string* error) {
                           reinterpret_cast<void*>(2U*sizeof(float)));
     glBindVertexArray(0);
 
+    static const char* gridVertex=
+        "#version 300 es\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec3 aColor;"
+        "uniform mat4 uViewProjection;out vec3 vColor;"
+        "void main(){gl_Position=uViewProjection*vec4(aPosition,1.0);vColor=aColor;}\n";
+    static const char* gridFragment=
+        "#version 300 es\nprecision mediump float;in vec3 vColor;out vec4 outColor;"
+        "void main(){outColor=vec4(vColor,1.0);}\n";
+    gridProgram_=linkProgram(gridVertex,gridFragment,error);
+    if(!gridProgram_) { shutdown(); return false; }
+    gridViewProjectionLocation_=glGetUniformLocation(gridProgram_,"uViewProjection");
+    glGenVertexArrays(1,&gridVertexArray_);
+    glBindVertexArray(gridVertexArray_);
+    glGenBuffers(1,&gridVertexBuffer_);
+    glBindBuffer(GL_ARRAY_BUFFER,gridVertexBuffer_);
+    glBufferData(GL_ARRAY_BUFFER,0,nullptr,GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,6*static_cast<GLsizei>(sizeof(float)),nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*static_cast<GLsizei>(sizeof(float)),
+                          reinterpret_cast<void*>(3U*sizeof(float)));
+    glBindVertexArray(0);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
@@ -277,18 +297,79 @@ bool GLES3Renderer::initialize(std::string* error) {
 void GLES3Renderer::resize(int width,int height) {
     width_=width>0?width:1;
     height_=height>0?height:1;
-    glViewport(0,0,width_,height_);
-    projection_=Matrix4::perspective(1.04719755f,static_cast<float>(width_)/static_cast<float>(height_),0.1f,150.0f);
+    const int viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
+    const int viewHeight=std::max(1,height_-viewportTop());
+    projection_=Matrix4::perspective(1.04719755f,static_cast<float>(viewWidth)/static_cast<float>(viewHeight),0.1f,250.0f);
+}
+
+void GLES3Renderer::drawGroundAndGrid(const SceneDocument& scene) {
+    const Matrix4 view=scene.camera.viewMatrix();
+    const Vector3 target=scene.camera.target();
+    const Vector3 camera=scene.camera.position();
+    glUseProgram(program_);
+    glUniform3f(cameraLocation_,camera.x,camera.y,camera.z);
+    const Vector3 groundCenter{target.x,-1.45f,target.z};
+    const Matrix4 groundModel=Matrix4::translation(groundCenter)*Matrix4::scaling({500.0f,1.0f,500.0f});
+    const Matrix4 groundMvp=projection_*view*groundModel;
+    glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,groundMvp.data());
+    glUniformMatrix4fv(modelLocation_,1,GL_FALSE,groundModel.data());
+    glUniform3f(colorLocation_,0.69f,0.75f,0.79f);
+    glUniform1f(roughnessLocation_,0.96f);
+    glUniform1f(metallicLocation_,0.0f);
+    glBindVertexArray(meshes_[2].vao);
+    glDrawElements(GL_TRIANGLES,meshes_[2].indexCount,GL_UNSIGNED_INT,nullptr);
+    glBindVertexArray(0);
+    glUseProgram(0);
+
+    // Floating-origin grid: the visible 100-unit tile follows the camera target,
+    // so its edges never enter the view and the editor behaves like a flat infinite world.
+    std::vector<GridVertex> lines;
+    lines.reserve(1800U);
+    const float startX=std::floor(target.x)-200.0f;
+    const float startZ=std::floor(target.z)-200.0f;
+    const float endX=startX+400.0f;
+    const float endZ=startZ+400.0f;
+    for(int i=0;i<=400;++i) {
+        const float x=startX+static_cast<float>(i);
+        const float z=startZ+static_cast<float>(i);
+        const bool xAxis=std::abs(x)<0.5f;
+        const bool zAxis=std::abs(z)<0.5f;
+        const std::array<float,3> xColor=xAxis?std::array<float,3>{0.90f,0.33f,0.30f}:
+                                                   std::array<float,3>{0.48f,0.55f,0.60f};
+        const std::array<float,3> zColor=zAxis?std::array<float,3>{0.28f,0.47f,0.92f}:
+                                                   std::array<float,3>{0.48f,0.55f,0.60f};
+        lines.push_back({x,-1.438f,startZ,xColor[0],xColor[1],xColor[2]});
+        lines.push_back({x,-1.438f,endZ,xColor[0],xColor[1],xColor[2]});
+        lines.push_back({startX,-1.438f,z,zColor[0],zColor[1],zColor[2]});
+        lines.push_back({endX,-1.438f,z,zColor[0],zColor[1],zColor[2]});
+    }
+    glUseProgram(gridProgram_);
+    const Matrix4 vp=projection_*view;
+    glUniformMatrix4fv(gridViewProjectionLocation_,1,GL_FALSE,vp.data());
+    glBindVertexArray(gridVertexArray_);
+    glBindBuffer(GL_ARRAY_BUFFER,gridVertexBuffer_);
+    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(lines.size()*sizeof(GridVertex)),
+                 lines.data(),GL_STREAM_DRAW);
+    glLineWidth(1.0f);
+    glDrawArrays(GL_LINES,0,static_cast<GLsizei>(lines.size()));
+    glBindVertexArray(0);
+    glUseProgram(0);
 }
 
 void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     glViewport(0,0,width_,height_);
-    glClearColor(0.025f,0.040f,0.070f,1.0f);
+    glClearColor(0.56f,0.70f,0.84f,1.0f);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    if(!program_) return;
-    glUseProgram(program_);
+    const int viewX=leftPanelWidth();
+    const int viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
+    const int viewHeight=std::max(1,height_-viewportTop());
+    glViewport(viewX,0,viewWidth,viewHeight);
+    glEnable(GL_DEPTH_TEST);
     const Matrix4 view=scene.camera.viewMatrix();
     const Vector3 cameraPosition=scene.camera.position();
+    drawGroundAndGrid(scene);
+
+    glUseProgram(program_);
     glUniform3f(cameraLocation_,cameraPosition.x,cameraPosition.y,cameraPosition.z);
     const auto drawObject=[&](const SceneObjectSpec& object) {
         const std::size_t meshIndex=static_cast<std::size_t>(object.type);
@@ -296,8 +377,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
         Vector3 rotationDegrees=object.rotationDegrees+object.rotatePerSecondDegrees*elapsedSeconds;
         if(object.spin&&object.rotatePerSecondDegrees.lengthSquared()<1.0e-8f)
             rotationDegrees.y+=elapsedSeconds*45.0f;
-        const Vector3 rotationRadians=rotationDegrees*(3.1415926535f/180.0f);
-        const Quaternion rotation=Quaternion::fromEulerRadians(rotationRadians);
+        const Quaternion rotation=Quaternion::fromEulerRadians(rotationDegrees*(3.1415926535f/180.0f));
         const Vector3 position=object.position+object.movePerSecond*elapsedSeconds;
         const Matrix4 model=Matrix4::translation(position)*Matrix4::rotation(rotation)*Matrix4::scaling(object.scale);
         const Matrix4 mvp=projection_*view*model;
@@ -316,126 +396,232 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     }
     glBindVertexArray(0);
     glUseProgram(0);
+    glViewport(0,0,width_,height_);
 }
 
-int GLES3Renderer::inspectorPanelTop() const noexcept {
-    return std::max(toolbarHeight()+20,height_-178);
+bool GLES3Renderer::worldToScreen(const SceneDocument& scene,const Vector3& point,float& x,float& y) const noexcept {
+    const int left=leftPanelWidth();
+    const int top=viewportTop();
+    const int viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
+    const int viewHeight=std::max(1,height_-top);
+    const Vector3 ndc=(projection_*scene.camera.viewMatrix()).transformPoint(point);
+    if(ndc.z<-1.0f||ndc.z>1.0f||!std::isfinite(ndc.x)||!std::isfinite(ndc.y)) return false;
+    x=static_cast<float>(left)+(ndc.x+1.0f)*0.5f*static_cast<float>(viewWidth);
+    y=static_cast<float>(top)+(1.0f-ndc.y)*0.5f*static_cast<float>(viewHeight);
+    return x>=static_cast<float>(left)&&x<static_cast<float>(width_-rightPanelWidth())&&
+           y>=static_cast<float>(top)&&y<static_cast<float>(height_);
 }
 
-int GLES3Renderer::editorActionAt(float x,float y,bool inspectorVisible) const noexcept {
-    if(y>=0.0f&&y<=52.0f&&width_>0) {
-        const int index=static_cast<int>(x/(static_cast<float>(width_)/8.0f));
-        return index>=0&&index<8?index:-1;
+int GLES3Renderer::pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept {
+    float bestDistance=1.0e9f;
+    int best=-1;
+    for(std::size_t i=0;i<scene.objects.size();++i) {
+        const auto& object=scene.objects[i];
+        float sx=0.0f,sy=0.0f;
+        const Vector3 pos=object.position+object.movePerSecond*elapsedSeconds;
+        if(!worldToScreen(scene,pos,sx,sy)) continue;
+        const float dx=x-sx,dy=y-sy;
+        const float radius=std::clamp(std::max({object.scale.x,object.scale.y,object.scale.z})*22.0f,24.0f,72.0f);
+        const float distance=std::sqrt(dx*dx+dy*dy);
+        if(distance<radius&&distance<bestDistance) { bestDistance=distance; best=static_cast<int>(i); }
     }
-    if(!inspectorVisible||y<static_cast<float>(inspectorPanelTop())||x<0.0f||
-       x>=static_cast<float>(width_)) return -1;
-    const int top=inspectorPanelTop();
-    if(y>=static_cast<float>(top+3)&&y<static_cast<float>(top+23)&&
-       x>=static_cast<float>(width_-132)) {
-        const int axis=static_cast<int>((x-static_cast<float>(width_-132))/44.0f);
-        return axis>=0&&axis<3?150+axis:-1;
-    }
-    const int row=static_cast<int>((y-static_cast<float>(top+26))/28.0f);
-    if(row<0||row>=5||y>=static_cast<float>(top+26+(row+1)*28)) return -1;
-    const float controlsLeft=std::min(148.0f,static_cast<float>(width_)*0.30f);
-    if(x<controlsLeft) return -1;
-    const int count=row==3?4:6;
-    const float cellWidth=(static_cast<float>(width_)-controlsLeft)/static_cast<float>(count);
-    const int cell=static_cast<int>((x-controlsLeft)/cellWidth);
-    if(cell<0||cell>=count) return -1;
-    if(row==0) return 100+cell;
-    if(row==1) return 110+cell;
-    if(row==2) return 120+cell;
-    if(row==3) return 130+cell;
-    return 140+cell;
+    return best;
 }
 
-void GLES3Renderer::drawEditorUI(const SceneObjectSpec* selected,int selectedIndex,bool moveMode,
-                                 bool inspectorVisible,int activeAxis) {
-    if(!uiProgram_||!uiVertexArray_) return;
-    std::vector<UiVertex> vertices;
-    vertices.reserve(12000);
-    addRect(vertices,0,0,static_cast<float>(width_),static_cast<float>(toolbarHeight()),
-            0.025f,0.035f,0.060f,0.97f,width_,height_);
-    static const std::array<std::string,8> labels={"CUBE","SPHERE","PLANE","CYL","NEXT","MOVE","EDIT","SAVE"};
-    const float buttonWidth=static_cast<float>(width_)/8.0f;
-    for(int i=0;i<8;++i) {
-        const bool active=(i==5&&moveMode)||(i==6&&inspectorVisible);
-        const bool addButton=(i<=3);
-        const float pad=3.0f;
-        const float x=static_cast<float>(i)*buttonWidth+pad;
-        const float y=6.0f;
-        addRect(vertices,x,y,buttonWidth-2.0f*pad,46.0f,
-                active?0.10f:(addButton?0.075f:0.09f),
-                active?0.35f:(addButton?0.12f:0.16f),
-                active?0.28f:(addButton?0.20f:0.24f),1.0f,width_,height_);
-        const std::string& label=labels[static_cast<std::size_t>(i)];
-        const float scale=std::min(1.65f,(buttonWidth-8.0f)/(static_cast<float>(label.size())*6.0f));
-        const float textWidth=static_cast<float>(label.size())*6.0f*scale;
-        addText(vertices,label,x+(buttonWidth-2.0f*pad-textWidth)*0.5f,
-                y+(46.0f-7.0f*scale)*0.5f,scale,0.90f,0.96f,1.0f,width_,height_);
-    }
-    addRect(vertices,0,55.0f,static_cast<float>(width_),13.0f,0.035f,0.055f,0.085f,0.98f,width_,height_);
-    std::string status="OBJECT "+std::to_string(std::max(0,selectedIndex+1))+" : "+(selected?selected->name:"NONE");
-    if(status.size()>30U) status.resize(30U);
-    addText(vertices,status,8.0f,58.0f,1.0f,0.55f,0.80f,0.95f,width_,height_);
-    const char axisName=activeAxis==0?'X':(activeAxis==1?'Y':'Z');
-    addText(vertices,moveMode?std::string("MOVE ")+axisName:"DRAG ORBIT",
-            static_cast<float>(width_)-104.0f,58.0f,1.0f,0.68f,0.90f,0.72f,width_,height_);
+Vector3 GLES3Renderer::screenToGround(const SceneDocument& scene,float x,float y) const noexcept {
+    const float viewWidth=static_cast<float>(std::max(1,width_-leftPanelWidth()-rightPanelWidth()));
+    const float viewHeight=static_cast<float>(std::max(1,height_-viewportTop()));
+    const float nx=2.0f*(x-static_cast<float>(leftPanelWidth()))/viewWidth-1.0f;
+    const float ny=1.0f-2.0f*(y-static_cast<float>(viewportTop()))/viewHeight;
+    const Vector3 forward=(scene.camera.target()-scene.camera.position()).normalized();
+    Vector3 flatForward{forward.x,0.0f,forward.z};
+    flatForward=flatForward.normalized();
+    if(flatForward.lengthSquared()<1.0e-6f) flatForward={0,0,-1};
+    Vector3 right=Vector3::cross(flatForward,{0,1,0}).normalized();
+    const float zoom=std::max(4.0f,(scene.camera.target()-scene.camera.position()).length());
+    return {scene.camera.target().x+right.x*nx*zoom+flatForward.x*ny*zoom,
+            0.0f,
+            scene.camera.target().z+right.z*nx*zoom+flatForward.z*ny*zoom};
+}
 
-    if(inspectorVisible) {
-        const int top=inspectorPanelTop();
-        addRect(vertices,0.0f,static_cast<float>(top),static_cast<float>(width_),
-                static_cast<float>(height_-top),0.025f,0.038f,0.060f,0.94f,width_,height_);
-        addText(vertices,"INSPECTOR",8.0f,static_cast<float>(top+8),1.3f,
-                0.75f,0.88f,1.0f,width_,height_);
-        addText(vertices,"AXIS",static_cast<float>(width_)-190.0f,
-                static_cast<float>(top+8),1.0f,0.68f,0.78f,0.90f,width_,height_);
-        for(int i=0;i<3;++i) {
-            const float x=static_cast<float>(width_-132+i*44);
-            const bool active=i==activeAxis;
-            addRect(vertices,x,static_cast<float>(top+3),40.0f,20.0f,
-                    active?0.10f:0.08f,active?0.38f:0.14f,active?0.32f:0.20f,
-                    1.0f,width_,height_);
-            const char label=static_cast<char>('X'+i);
-            addText(vertices,std::string(1,label),x+16.0f,static_cast<float>(top+9),
-                    1.0f,1.0f,1.0f,1.0f,width_,height_);
+int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
+    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-150)) {
+        if(x>=static_cast<float>(width_-78)) return 1; // SAVE
+        return 2; // MOVE
+    }
+    if(y<static_cast<float>(toolbarHeight())) return -1;
+    if(x<static_cast<float>(leftPanelWidth())) {
+        if(y>=76.0f&&y<154.0f) {
+            const int col=x<static_cast<float>(leftPanelWidth())*0.5f?0:1;
+            const int row=y<114.0f?0:1;
+            return 10+row*2+col;
         }
-
-        const float labelWidth=std::min(148.0f,static_cast<float>(width_)*0.30f);
-        const float controlsLeft=labelWidth;
-        const auto addRow=[&](int row,const std::string& label,const std::vector<std::string>& buttons,
-                              int actionBase) {
-            const float y=static_cast<float>(top+26+row*28);
-            const int count=static_cast<int>(buttons.size());
-            const float cellWidth=(static_cast<float>(width_)-controlsLeft)/static_cast<float>(count);
-            addText(vertices,label,7.0f,y+8.0f,0.85f,0.78f,0.86f,0.94f,width_,height_);
-            for(int i=0;i<count;++i) {
-                const float x=controlsLeft+static_cast<float>(i)*cellWidth+1.0f;
-                const float padWidth=std::max(2.0f,cellWidth-2.0f);
-                addRect(vertices,x,y,padWidth,24.0f,0.075f,0.13f,0.19f,1.0f,width_,height_);
-                const float scale=std::min(1.0f,(padWidth-4.0f)/(static_cast<float>(buttons[static_cast<std::size_t>(i)].size())*6.0f));
-                const float textWidth=static_cast<float>(buttons[static_cast<std::size_t>(i)].size())*6.0f*scale;
-                addText(vertices,buttons[static_cast<std::size_t>(i)],
-                        x+(padWidth-textWidth)*0.5f,y+8.0f,scale,
-                        0.90f,0.96f,1.0f,width_,height_);
-            }
-            (void)actionBase;
-        };
-        char roughText[40]{};
-        std::snprintf(roughText,sizeof(roughText),"MAT %.1f %.1f",
-                      selected?static_cast<double>(selected->material.roughness):0.0,
-                      selected?static_cast<double>(selected->material.metallic):0.0);
-        Vector3 color=selected?selected->material.baseColor:Vector3{};
-        char colorText[40]{};
-        std::snprintf(colorText,sizeof(colorText),"RGB %.1f %.1f %.1f",
-                      static_cast<double>(color.x),static_cast<double>(color.y),static_cast<double>(color.z));
-        addRow(0,selected?vectorLabel("POS",selected->position):"POS NONE",{"X-","X+","Y-","Y+","Z-","Z+"},100);
-        addRow(1,selected?vectorLabel("ROT",selected->rotationDegrees):"ROT NONE",{"X-","X+","Y-","Y+","Z-","Z+"},110);
-        addRow(2,selected?vectorLabel("SCL",selected->scale):"SCL NONE",{"X-","X+","Y-","Y+","Z-","Z+"},120);
-        addRow(3,roughText,{"R-","R+","M-","M+"},130);
-        addRow(4,colorText,{"R-","R+","G-","G+","B-","B+"},140);
+        if(y>=190.0f&&y<static_cast<float>(height_-54)) {
+            const int index=static_cast<int>((y-190.0f)/27.0f);
+            return index>=0?50+index:-1;
+        }
+        if(y>=static_cast<float>(height_-48)) return 80; // RENAME
+        return -1;
     }
+    const float rightX=static_cast<float>(width_-rightPanelWidth());
+    if(x>=rightX) {
+        if(y>=78.0f&&y<104.0f) return 80;
+        if(y>=108.0f&&y<136.0f) {
+            const int axis=static_cast<int>((x-rightX-12.0f)/52.0f);
+            return axis>=0&&axis<3?150+axis:-1;
+        }
+        const int row=-1;
+        (void)row;
+        if(y>=159.0f&&y<188.0f) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/6.0f));
+            return cell>=0&&cell<6?100+cell:-1;
+        }
+        if(y>=218.0f&&y<247.0f) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/6.0f));
+            return cell>=0&&cell<6?110+cell:-1;
+        }
+        if(y>=276.0f&&y<305.0f) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/6.0f));
+            return cell>=0&&cell<6?120+cell:-1;
+        }
+        if(y>=334.0f&&y<363.0f) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/2.0f));
+            return cell>=0&&cell<2?130+cell:-1;
+        }
+        if(y>=382.0f&&y<411.0f) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/2.0f));
+            return cell>=0&&cell<2?132+cell:-1;
+        }
+        if(y>=430.0f&&y<height_) {
+            const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/6.0f));
+            return cell>=0&&cell<6?140+cell:-1;
+        }
+    }
+    return -1;
+}
+
+void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
+                                 bool moveMode,bool draggingPrimitive,int primitiveType,
+                                 float pointerX,float pointerY) {
+    if(!uiProgram_||!uiVertexArray_) return;
+    const SceneObjectSpec* selected=(selectedIndex>=0&&selectedIndex<static_cast<int>(scene.objects.size()))
+        ?&scene.objects[static_cast<std::size_t>(selectedIndex)]:nullptr;
+    std::vector<UiVertex> v;
+    v.reserve(18000);
+    const float left=static_cast<float>(leftPanelWidth());
+    const float right=static_cast<float>(width_-rightPanelWidth());
+    const float rightW=static_cast<float>(rightPanelWidth());
+
+    // Docked editor chrome: no bottom toolbar or bottom Inspector strip.
+    addRect(v,0,0,static_cast<float>(width_),42.0f,0.075f,0.090f,0.12f,1.0f,width_,height_);
+    addText(v,"KIX",12.0f,14.0f,1.8f,0.42f,0.78f,1.0f,width_,height_);
+    addText(v,"3D WORLD EDITOR",52.0f,15.0f,1.1f,0.86f,0.91f,0.98f,width_,height_);
+    addRect(v,static_cast<float>(width_-150),6.0f,66.0f,29.0f,
+            moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
+    addText(v,"MOVE",static_cast<float>(width_-137),17.0f,1.1f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-78),6.0f,70.0f,29.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
+    addText(v,"SAVE",static_cast<float>(width_-64),17.0f,1.1f,1,1,1,width_,height_);
+
+    // Left asset dock and scene hierarchy.
+    addRect(v,0.0f,42.0f,left,static_cast<float>(height_-42),0.070f,0.085f,0.11f,0.99f,width_,height_);
+    addText(v,"ASSETS",10.0f,55.0f,1.15f,0.58f,0.80f,0.98f,width_,height_);
+    const float tileW=(left-22.0f)/2.0f;
+    const std::array<std::string,4> assetNames={"CUBE","SPHERE","PLANE","CYLINDER"};
+    for(int i=0;i<4;++i) {
+        const float x=8.0f+static_cast<float>(i%2)*(tileW+6.0f);
+        const float y=76.0f+static_cast<float>(i/2)*39.0f;
+        addRect(v,x,y,tileW,32.0f,0.13f,0.16f,0.21f,1.0f,width_,height_);
+        addText(v,assetNames[static_cast<std::size_t>(i)],x+5.0f,y+13.0f,0.82f,
+                0.92f,0.95f,0.98f,width_,height_);
+    }
+    addRect(v,0.0f,161.0f,left,1.0f,0.19f,0.24f,0.29f,1.0f,width_,height_);
+    addText(v,"SCENE",10.0f,174.0f,1.1f,0.58f,0.80f,0.98f,width_,height_);
+    const int maxRows=std::max(0,(height_-250)/27);
+    for(int i=0;i<static_cast<int>(scene.objects.size())&&i<maxRows;++i) {
+        const float y=190.0f+static_cast<float>(i)*27.0f;
+        const bool active=i==selectedIndex;
+        addRect(v,5.0f,y, left-10.0f,24.0f,
+                active?0.12f:0.085f,active?0.28f:0.105f,active?0.34f:0.13f,1.0f,width_,height_);
+        std::string name=upper(scene.objects[static_cast<std::size_t>(i)].name);
+        if(name.size()>16U) name.resize(16U);
+        addText(v,name,11.0f,y+8.0f,0.88f,active?1.0f:0.78f,active?1.0f:0.84f,1.0f,width_,height_);
+    }
+    addRect(v,7.0f,static_cast<float>(height_-43),left-14.0f,34.0f,0.14f,0.18f,0.24f,1.0f,width_,height_);
+    addText(v,"RENAME SELECTED",12.0f,static_cast<float>(height_-30),0.82f,0.95f,0.96f,1.0f,width_,height_);
+
+    // Right Inspector dock.
+    addRect(v,right,42.0f,rightW,static_cast<float>(height_-42),0.075f,0.09f,0.12f,0.99f,width_,height_);
+    addRect(v,right,42.0f,rightW,1.0f,0.22f,0.28f,0.34f,1.0f,width_,height_);
+    addText(v,"INSPECTOR",right+10.0f,55.0f,1.1f,0.58f,0.80f,0.98f,width_,height_);
+    if(selected) {
+        addRect(v,right+8.0f,76.0f,rightW-16.0f,25.0f,0.12f,0.15f,0.20f,1.0f,width_,height_);
+        std::string name=upper(selected->name);
+        if(name.size()>20U) name.resize(20U);
+        addText(v,name,right+14.0f,85.0f,0.9f,0.95f,0.97f,1.0f,width_,height_);
+        addText(v,"AXIS",right+10.0f,117.0f,0.85f,0.68f,0.78f,0.87f,width_,height_);
+        for(int i=0;i<3;++i) {
+            const float x=right+48.0f+static_cast<float>(i)*52.0f;
+            const bool active=i==activeAxis;
+            addRect(v,x,108.0f,44.0f,27.0f,active?0.12f:0.12f,active?0.38f:0.16f,active?0.34f:0.22f,1.0f,width_,height_);
+            addText(v,std::string(1,static_cast<char>('X'+i)),x+17.0f,118.0f,1.0f,1,1,1,width_,height_);
+        }
+        const auto propertyRow=[&](float labelY,float buttonY,const std::string& label,
+                                   const std::vector<std::string>& buttons,int colorMode) {
+            addText(v,label,right+9.0f,labelY,0.82f,0.76f,0.84f,0.94f,width_,height_);
+            const float cellW=(rightW-16.0f)/static_cast<float>(buttons.size());
+            for(std::size_t i=0;i<buttons.size();++i) {
+                const float bx=right+8.0f+static_cast<float>(i)*cellW;
+                addRect(v,bx,buttonY,cellW-2.0f,26.0f,0.13f,0.17f,0.22f,1.0f,width_,height_);
+                const float scale=std::min(0.92f,(cellW-5.0f)/(static_cast<float>(buttons[i].size())*6.0f));
+                const float textW=static_cast<float>(buttons[i].size())*6.0f*scale;
+                addText(v,buttons[i],bx+(cellW-2.0f-textW)*0.5f,buttonY+9.0f,scale,
+                        colorMode==1?0.95f:0.88f,0.94f,1.0f,width_,height_);
+            }
+        };
+        propertyRow(143.0f,159.0f,vectorLabel("POSITION",selected->position),{"X-","X+","Y-","Y+","Z-","Z+"},0);
+        propertyRow(202.0f,218.0f,vectorLabel("ROT",selected->rotationDegrees),{"X-","X+","Y-","Y+","Z-","Z+"},0);
+        propertyRow(260.0f,276.0f,vectorLabel("SCALE",selected->scale),{"X-","X+","Y-","Y+","Z-","Z+"},0);
+        char text[64]{};
+        std::snprintf(text,sizeof(text),"ROUGHNESS %.2f",static_cast<double>(selected->material.roughness));
+        propertyRow(318.0f,334.0f,text,{"-","+"},0);
+        std::snprintf(text,sizeof(text),"METALLIC %.2f",static_cast<double>(selected->material.metallic));
+        propertyRow(366.0f,382.0f,text,{"-","+"},0);
+        std::snprintf(text,sizeof(text),"COLOR %.1f %.1f %.1f",
+                      static_cast<double>(selected->material.baseColor.x),
+                      static_cast<double>(selected->material.baseColor.y),
+                      static_cast<double>(selected->material.baseColor.z));
+        propertyRow(414.0f,430.0f,text,{"R-","R+","G-","G+","B-","B+"},1);
+    } else {
+        addText(v,"SELECT AN OBJECT",right+12.0f,94.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
+        addText(v,"TAP A SHAPE OR",right+12.0f,116.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
+        addText(v,"DRAG FROM ASSETS",right+12.0f,132.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
+    }
+
+    // Selected object's nearby XYZ readout and a compact screen-space transform gizmo.
+    if(selected) {
+        const Vector3 pos=selected->position;
+        float sx=0.0f,sy=0.0f;
+        if(worldToScreen(scene,pos,sx,sy)) {
+            addRect(v,sx+9.0f,sy-33.0f,116.0f,27.0f,0.025f,0.045f,0.065f,0.88f,width_,height_);
+            char xyz[112]{};
+            std::snprintf(xyz,sizeof(xyz),"X%.1f Y%.1f Z%.1f",
+                          static_cast<double>(pos.x),static_cast<double>(pos.y),static_cast<double>(pos.z));
+            addText(v,xyz,sx+14.0f,sy-24.0f,0.9f,1.0f,1.0f,1.0f,width_,height_);
+            addRect(v,sx,sy-2.0f,45.0f,3.0f,0.95f,0.30f,0.25f,1.0f,width_,height_);
+            addRect(v,sx-1.0f,sy-42.0f,3.0f,42.0f,0.25f,0.86f,0.42f,1.0f,width_,height_);
+            addRect(v,sx,sy,34.0f,3.0f,0.35f,0.58f,1.0f,1.0f,width_,height_);
+            addText(v,"X",sx+47.0f,sy-5.0f,1.0f,1.0f,0.32f,0.28f,width_,height_);
+            addText(v,"Y",sx-4.0f,sy-52.0f,1.0f,0.28f,0.95f,0.46f,width_,height_);
+            addText(v,"Z",sx+36.0f,sy+5.0f,1.0f,0.42f,0.65f,1.0f,width_,height_);
+        }
+    }
+    if(draggingPrimitive) {
+        addRect(v,pointerX-42.0f,pointerY-17.0f,92.0f,26.0f,0.10f,0.23f,0.32f,0.94f,width_,height_);
+        addText(v,std::string("DROP ")+typeLabel(primitiveType),pointerX-36.0f,pointerY-8.0f,
+                0.9f,1.0f,1.0f,1.0f,width_,height_);
+    }
+    if(moveMode) addText(v,"MOVE MODE",left+12.0f,static_cast<float>(height_-17),
+                         0.85f,0.95f,0.85f,0.45f,width_,height_);
 
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
@@ -443,9 +629,8 @@ void GLES3Renderer::drawEditorUI(const SceneObjectSpec* selected,int selectedInd
     glUseProgram(uiProgram_);
     glBindVertexArray(uiVertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER,uiVertexBuffer_);
-    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(vertices.size()*sizeof(UiVertex)),
-                 vertices.data(),GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(vertices.size()));
+    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(v.size()*sizeof(UiVertex)),v.data(),GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(v.size()));
     glBindVertexArray(0);
     glUseProgram(0);
     glDisable(GL_BLEND);
@@ -454,13 +639,18 @@ void GLES3Renderer::drawEditorUI(const SceneObjectSpec* selected,int selectedInd
 
 void GLES3Renderer::shutdown() noexcept {
     for(auto& mesh:meshes_) shutdownMesh(mesh);
+    if(gridVertexBuffer_) glDeleteBuffers(1,&gridVertexBuffer_);
+    if(gridVertexArray_) glDeleteVertexArrays(1,&gridVertexArray_);
+    if(gridProgram_) glDeleteProgram(gridProgram_);
     if(uiVertexBuffer_) glDeleteBuffers(1,&uiVertexBuffer_);
     if(uiVertexArray_) glDeleteVertexArrays(1,&uiVertexArray_);
     if(uiProgram_) glDeleteProgram(uiProgram_);
     if(program_) glDeleteProgram(program_);
+    gridVertexBuffer_=gridVertexArray_=gridProgram_=0;
     uiVertexBuffer_=uiVertexArray_=uiProgram_=program_=0;
     mvpLocation_=modelLocation_=colorLocation_=-1;
     roughnessLocation_=metallicLocation_=cameraLocation_=-1;
+    gridViewProjectionLocation_=-1;
 }
 
 } // namespace kix
