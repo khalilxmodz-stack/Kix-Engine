@@ -280,7 +280,10 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
     }
     if(action==3) {
         state.running=!state.running;
-        if(state.running) state.keyMapMode=false;
+        if(state.running) {
+            state.keyMapMode=false;
+            state.moveMode=false;
+        }
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
