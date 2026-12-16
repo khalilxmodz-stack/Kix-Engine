@@ -581,15 +581,27 @@ void android_main(android_app* app) {
     AppState state;
     state.savePath=std::string(app->activity->internalDataPath)+"/main.kix";
     std::string source=readFile(state.savePath);
+    const bool loadingUserScene=!source.empty();
+    const bool migrateOldScene=loadingUserScene&&source.find("# KixScript 0.7")==std::string::npos;
     if(source.empty()) source=readAsset(app->activity->assetManager,"main.kix");
     std::string error;
-    if(!kix::KixScript::parse(source,state.scene,&error)) {
+    const bool loadedScene=kix::KixScript::parse(source,state.scene,&error);
+    if(!loadedScene) {
         KIX_LOGE("Could not parse main.kix: %s",error.c_str());
         state.scene=kix::SceneDocument{};
         kix::SceneObjectSpec cube;
         cube.name="First Cube";
         cube.spin=true;
         state.scene.objects.push_back(cube);
+    } else if(migrateOldScene) {
+        // One-time upgrade: older saved scenes remain intact except for more readable primitive scale.
+        for(auto& object:state.scene.objects) {
+            if(object.type==kix::PrimitiveType::Plane) continue;
+            object.scale.x=std::clamp(object.scale.x*1.35f,0.05f,50.0f);
+            object.scale.y=std::clamp(object.scale.y*1.35f,0.05f,50.0f);
+            object.scale.z=std::clamp(object.scale.z*1.35f,0.05f,50.0f);
+        }
+        saveScene(state);
     }
     state.selectedIndex=state.scene.objects.empty()?-1:0;
     state.velocities.resize(state.scene.objects.size());
