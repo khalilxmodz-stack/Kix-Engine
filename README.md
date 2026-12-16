@@ -1,8 +1,16 @@
 # Kix Engine
 
-**Kix Engine 0.7.0** is a mobile-first 3D scene editor and runtime built with **C++17** and **OpenGL ES 3.0**. The Android application uses NativeActivity and supports ARM64 and ARM32.
+**Kix Engine 0.7.1** is a mobile-first 3D scene editor and runtime built with **C++17** and **OpenGL ES 3.0**. The Android application uses NativeActivity and supports ARM64 and ARM32.
 
 Kix uses a compact scene language called **KixScript**. It is designed for readable scene setup and a small, practical input-script subset rather than trying to reproduce all of Python.
+
+## 0.7.1 startup stability patch
+
+- Android fullscreen flags now use the NativeActivity window API instead of calling Java Activity/View methods directly from the native render thread.
+- EGL configuration falls back to RGB565 when the preferred RGBA8 configuration is unavailable.
+- EGL context/surface failures, renderer initialization, first-frame startup and native crash signals are logged with Kix-specific tags.
+- The render loop is capped at 60 FPS on drivers that do not pace buffer swaps.
+- Graphics are reinitialized after the app regains focus if the EGL context was lost.
 
 ## Editor
 
