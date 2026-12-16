@@ -188,7 +188,8 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
     }
     lua_pop(state_,1);lua_pop(state_,1);
     if(parsed.objects.empty()){if(error)*error="scene.lua must contain at least one object";return false;}
-    output=std::move(parsed);if(error)error->clear();return true;
+    output=std::move(parsed);if(error) error->clear();
+    return true;
 }
 bool LuaRuntime::loadScript(const std::string& source,std::string* error) {
     if(!createState(error))return false;
@@ -201,7 +202,8 @@ bool LuaRuntime::loadScript(const std::string& source,std::string* error) {
     const int status=lua_pcall(state_,0,0,0);
     lua_sethook(state_,nullptr,0,0);
     if(status!=LUA_OK){setError(error,state_,"main.lua initialisation failed");lua_pop(state_,1);return false;}
-    if(error)error->clear();return true;
+    if(error) error->clear();
+    return true;
 }
 bool LuaRuntime::isKeyDown(const std::string& key) const noexcept {
     for(std::size_t i=0;i<keyNames_.size();++i)if(keyNames_[i]==key&&pressed_[i])return true;
@@ -224,13 +226,15 @@ bool LuaRuntime::update(float dt,SceneDocument& scene,int selectedIndex,float jo
     }
     lua_setglobal(state_,"Keys");
     lua_getglobal(state_,"update");
-    if(!lua_isfunction(state_,-1)){lua_pop(state_,1);activeScene_=nullptr;if(error)error->clear();return true;}
+    if(!lua_isfunction(state_,-1)){lua_pop(state_,1);activeScene_=nullptr;if(error) error->clear();
+    return true;}
     lua_pushnumber(state_,std::clamp(dt,0.0f,0.1f));
     lua_sethook(state_,instructionLimit,LUA_MASKCOUNT,100000);
     const int status=lua_pcall(state_,1,0,0);
     lua_sethook(state_,nullptr,0,0);activeScene_=nullptr;
     if(status!=LUA_OK){setError(error,state_,"Lua update() failed");lua_pop(state_,1);return false;}
-    if(error)error->clear();return true;
+    if(error) error->clear();
+    return true;
 }
 void LuaRuntime::instructionLimit(lua_State* state,lua_Debug*){luaL_error(state,"Lua instruction budget exceeded");}
 int LuaRuntime::lMoveSelected(lua_State* L){
