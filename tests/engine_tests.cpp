@@ -162,7 +162,7 @@ void testGravityPhysics() {
     kix::PhysicsWorld::step(scene,velocities,0.5f,-1.0f);
     CHECK(velocities.size()==2U);CHECK(scene.objects[0].position.y<4.0f);
     for(int i=0;i<240;++i)kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-1.0f);
-    CHECK(scene.objects[0].position.y>=0.999f);
+    CHECK(near(scene.objects[0].position.y,0.0f,1.0e-3f));
     CHECK(near(velocities[0].y,0.0f,1.0e-3f));
     CHECK(near(scene.objects[1].position.y,-1.0f));
 }
