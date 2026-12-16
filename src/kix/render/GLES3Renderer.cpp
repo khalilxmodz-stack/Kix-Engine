@@ -308,7 +308,7 @@ void GLES3Renderer::drawGroundAndGrid(const SceneDocument& scene) {
     const Vector3 camera=scene.camera.position();
     glUseProgram(program_);
     glUniform3f(cameraLocation_,camera.x,camera.y,camera.z);
-    const Vector3 groundCenter{target.x,-1.45f,target.z};
+    const Vector3 groundCenter{target.x,-1.0f,target.z};
     const Matrix4 groundModel=Matrix4::translation(groundCenter)*Matrix4::scaling({500.0f,1.0f,500.0f});
     const Matrix4 groundMvp=projection_*view*groundModel;
     glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,groundMvp.data());
@@ -338,10 +338,10 @@ void GLES3Renderer::drawGroundAndGrid(const SceneDocument& scene) {
                                                    std::array<float,3>{0.48f,0.55f,0.60f};
         const std::array<float,3> zColor=zAxis?std::array<float,3>{0.28f,0.47f,0.92f}:
                                                    std::array<float,3>{0.48f,0.55f,0.60f};
-        lines.push_back({x,-1.438f,startZ,xColor[0],xColor[1],xColor[2]});
-        lines.push_back({x,-1.438f,endZ,xColor[0],xColor[1],xColor[2]});
-        lines.push_back({startX,-1.438f,z,zColor[0],zColor[1],zColor[2]});
-        lines.push_back({endX,-1.438f,z,zColor[0],zColor[1],zColor[2]});
+        lines.push_back({x,-0.988f,startZ,xColor[0],xColor[1],xColor[2]});
+        lines.push_back({x,-0.988f,endZ,xColor[0],xColor[1],xColor[2]});
+        lines.push_back({startX,-0.988f,z,zColor[0],zColor[1],zColor[2]});
+        lines.push_back({endX,-0.988f,z,zColor[0],zColor[1],zColor[2]});
     }
     glUseProgram(gridProgram_);
     const Matrix4 vp=projection_*view;

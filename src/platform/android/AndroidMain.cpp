@@ -97,6 +97,21 @@ void selectObject(AppState& state,int index) {
     if(index>=0&&index<static_cast<int>(state.scene.objects.size()))
         state.selectedIndex=index;
 }
+char keyToAscii(int keyCode,int metaState) {
+    const bool shift=(metaState&AMETA_SHIFT_ON)!=0;
+    if(keyCode>=AKEYCODE_A&&keyCode<=AKEYCODE_Z) {
+        const char letter=static_cast<char>('a'+(keyCode-AKEYCODE_A));
+        return shift?static_cast<char>(letter-'a'+'A'):letter;
+    }
+    if(keyCode==AKEYCODE_SPACE) return ' ';
+    if(keyCode==AKEYCODE_0) return '0';
+    if(keyCode>=AKEYCODE_1&&keyCode<=AKEYCODE_9)
+        return static_cast<char>('1'+(keyCode-AKEYCODE_1));
+    if(keyCode==AKEYCODE_MINUS) return shift?'_':'-';
+    if(keyCode==AKEYCODE_PERIOD) return shift?'>':'.';
+    if(keyCode==AKEYCODE_COMMA) return shift?'<':',';
+    return '\\0';
+}
 void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position) {
     kix::SceneObjectSpec object;
     object.type=static_cast<kix::PrimitiveType>(std::clamp(primitiveType,0,3));
@@ -212,9 +227,9 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             if(!object->name.empty()) object->name.pop_back();
             return 1;
         }
-        const int unicode=AKeyEvent_getUnicodeChar(event,AKeyEvent_getMetaState(event));
-        if(unicode>=32&&unicode<127&&object->name.size()<28U)
-            object->name.push_back(static_cast<char>(unicode));
+        const char character=keyToAscii(key,AKeyEvent_getMetaState(event));
+        if(character!='\\0'&&object->name.size()<28U)
+            object->name.push_back(character);
         return 1;
     }
     if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady) return 0;
