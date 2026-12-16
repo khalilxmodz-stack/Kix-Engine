@@ -8,6 +8,8 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <time.h>
+#include <signal.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
