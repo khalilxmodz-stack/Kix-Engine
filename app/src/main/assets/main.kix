@@ -1,0 +1,10 @@
+# KixScript: a tiny language for building 3D scenes.
+scene "Kix First World"
+
+cube "First Cube"
+position 0 0 0
+rotation 18 25 0
+scale 1 1 1
+color 0.22 0.68 1.0
+spin true
+end

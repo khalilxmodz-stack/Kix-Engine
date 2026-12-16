@@ -6,3 +6,4 @@
 #include "kix/math/Matrix4.hpp"
 #include "kix/math/Quaternion.hpp"
 #include "kix/math/Vector3.hpp"
+#include "kix/script/KixScript.hpp"
