@@ -205,7 +205,8 @@ std::string KixScript::serialize(const SceneDocument& scene) {
             out<<"material "<<object.material.roughness<<' '<<object.material.metallic<<'\n';
             writeVector(out,"move",object.movePerSecond);
             writeVector(out,"rotate_speed",object.rotatePerSecondDegrees);
-            out<<"spin "<<(object.spin?"true":"false")<<"\nend\n";
+            out<<"spin "<<(object.spin?"true":"false")<<"\n";
+            out<<"collision "<<(object.collisionEnabled?"true":"false")<<"\nend\n";
         }
     }
     return out.str();
