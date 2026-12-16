@@ -30,14 +30,18 @@ bool LegacySceneImporter::import07Scene(const std::string& source,SceneDocument&
             if(!(row>>slot>>key>>x>>y)||slot<0||slot>=16||!std::isfinite(x)||!std::isfinite(y))goto invalid;
             parsed.keyMap[static_cast<std::size_t>(slot)]={key,std::clamp(x,0.0f,1.0f),std::clamp(y,0.0f,1.0f)};
         }else if(command=="cube"||command=="sphere"||command=="plane"||command=="cylinder"){
-            if(inObject)goto invalid;object=SceneObjectSpec{};
+            if(inObject) goto invalid;
+            object=SceneObjectSpec{};
             if(command=="sphere")object.type=PrimitiveType::Sphere;
             else if(command=="plane")object.type=PrimitiveType::Plane;
             else if(command=="cylinder")object.type=PrimitiveType::Cylinder;
             if(!(row>>std::quoted(object.name))){row.clear();row.str(line.substr(command.size()));row>>object.name;}
             inObject=true;
         }else if(command=="end"){
-            if(!inObject)goto invalid;parsed.objects.push_back(object);if(parsed.objects.size()>512U)goto invalid;inObject=false;
+            if(!inObject) goto invalid;
+            parsed.objects.push_back(object);
+            if(parsed.objects.size()>512U) goto invalid;
+            inObject=false;
         }else if(inObject){
             if(command=="position"){if(!readVector(row,object.position))goto invalid;}
             else if(command=="rotation"){if(!readVector(row,object.rotationDegrees))goto invalid;}
