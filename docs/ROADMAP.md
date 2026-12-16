@@ -2,7 +2,7 @@
 
 This roadmap distinguishes implemented 0.7 features from planned work. A feature is not called device-verified merely because the Android APK builds.
 
-## 0.7.0 — Mobile authoring and key input
+## 0.7.1 — Mobile authoring and key input
 
 - [x] C++17 scene core, Camera3D and procedural cube, sphere, plane and cylinder meshes.
 - [x] Android NativeActivity application using OpenGL ES 3.0.
@@ -22,6 +22,13 @@ This roadmap distinguishes implemented 0.7 features from planned work. A feature
 - [x] Fullscreen launch theme plus runtime immersive-sticky flags.
 - [x] GGX lighting, one directional shadow map and generated cubemap reflections.
 - [x] Linux/Windows core tests and Android ARM32/ARM64 packaging in CI.
+
+## 0.7.1 — Android startup stability patch
+
+- [x] Apply fullscreen flags through the NativeActivity window API.
+- [x] Add EGL RGB565 fallback and startup-stage diagnostics.
+- [x] Recover graphics after focus regain when EGL context is lost.
+- [x] Cap rendering at 60 FPS on mobile GPUs.
 
 ## 0.8 — Scene editing workflow
 
