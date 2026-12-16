@@ -420,49 +420,6 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
 }
 
-void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
-    glViewport(0,0,width_,height_);
-    glClearColor(0.56f,0.70f,0.84f,1.0f);
-    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    const int viewX=leftPanelWidth();
-    const int viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
-    const int viewHeight=std::max(1,height_-viewportTop());
-    glViewport(viewX,0,viewWidth,viewHeight);
-    glEnable(GL_DEPTH_TEST);
-    const Matrix4 view=scene.camera.viewMatrix();
-    const Vector3 cameraPosition=scene.camera.position();
-    drawGroundAndGrid(scene);
-
-    glUseProgram(program_);
-    glUniform3f(cameraLocation_,cameraPosition.x,cameraPosition.y,cameraPosition.z);
-    const auto drawObject=[&](const SceneObjectSpec& object) {
-        const std::size_t meshIndex=static_cast<std::size_t>(object.type);
-        if(meshIndex>=meshes_.size()||meshes_[meshIndex].vao==0) return;
-        Vector3 rotationDegrees=object.rotationDegrees+object.rotatePerSecondDegrees*elapsedSeconds;
-        if(object.spin&&object.rotatePerSecondDegrees.lengthSquared()<1.0e-8f)
-            rotationDegrees.y+=elapsedSeconds*45.0f;
-        const Quaternion rotation=Quaternion::fromEulerRadians(rotationDegrees*(3.1415926535f/180.0f));
-        const Vector3 position=object.position+object.movePerSecond*elapsedSeconds;
-        const Matrix4 model=Matrix4::translation(position)*Matrix4::rotation(rotation)*Matrix4::scaling(object.scale);
-        const Matrix4 mvp=projection_*view*model;
-        glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());
-        glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
-        glUniform3f(colorLocation_,object.material.baseColor.x,object.material.baseColor.y,object.material.baseColor.z);
-        glUniform1f(roughnessLocation_,object.material.roughness);
-        glUniform1f(metallicLocation_,object.material.metallic);
-        glBindVertexArray(meshes_[meshIndex].vao);
-        glDrawElements(GL_TRIANGLES,meshes_[meshIndex].indexCount,GL_UNSIGNED_INT,nullptr);
-    };
-    if(!scene.objects.empty()) {
-        for(const auto& object:scene.objects) drawObject(object);
-    } else {
-        for(const auto& object:scene.cubes) drawObject(object);
-    }
-    glBindVertexArray(0);
-    glUseProgram(0);
-    glViewport(0,0,width_,height_);
-}
-
 bool GLES3Renderer::worldToScreen(const SceneDocument& scene,const Vector3& point,float& x,float& y) const noexcept {
     const int left=leftPanelWidth();
     const int top=viewportTop();

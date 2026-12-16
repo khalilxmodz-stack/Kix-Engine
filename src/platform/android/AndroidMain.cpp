@@ -117,7 +117,7 @@ char keyToAscii(int keyCode,int metaState) {
     if(keyCode==AKEYCODE_MINUS) return shift?'_':'-';
     if(keyCode==AKEYCODE_PERIOD) return shift?'>':'.';
     if(keyCode==AKEYCODE_COMMA) return shift?'<':',';
-    return '\\0';
+    return '\0';
 }
 void addPrimitive(AppState& state,int primitiveType,const kix::Vector3& position) {
     kix::SceneObjectSpec object;
@@ -243,7 +243,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             return 1;
         }
         const char character=keyToAscii(key,AKeyEvent_getMetaState(event));
-        if(character!='\\0'&&object->name.size()<28U)
+        if(character!='\0'&&object->name.size()<28U)
             object->name.push_back(character);
         return 1;
     }
