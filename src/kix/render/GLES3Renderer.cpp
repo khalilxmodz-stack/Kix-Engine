@@ -513,7 +513,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
         glUniform1i(hasTextureLocation_,texture?1:0);glUniform1i(albedoTextureLocation_,2);
         glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,texture);
         glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
-    if(!scene.objects.empty())for(const auto& o:scene.objects)drawObject(o);else for(const auto& o:scene.cubes)drawObject(o);
+    for(const auto& object:scene.objects)drawObject(object);
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
 }
 
