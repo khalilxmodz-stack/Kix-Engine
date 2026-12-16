@@ -11,6 +11,7 @@
 #include <vector>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 
 namespace kix {
 namespace {
