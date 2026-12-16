@@ -594,21 +594,21 @@ Vector3 GLES3Renderer::screenToGround(const SceneDocument& scene,float x,float y
 }
 
 int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
-    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-300)&&x<static_cast<float>(width_-204)) return 4;
-    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-204)) {
-        if(x<static_cast<float>(width_-137))return 2;
-        if(x<static_cast<float>(width_-70))return 1;
+    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-314)&&x<static_cast<float>(width_-214)) return 4;
+    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-214)) {
+        if(x<static_cast<float>(width_-148))return 2;
+        if(x<static_cast<float>(width_-82))return 1;
         return 3;
     }
     if(y<static_cast<float>(toolbarHeight())) return -1;
     if(x<static_cast<float>(leftPanelWidth())) {
-        if(y>=76.0f&&y<154.0f) {
+        if(y>=80.0f&&y<166.0f) {
             const int col=x<static_cast<float>(leftPanelWidth())*0.5f?0:1;
-            const int row=y<114.0f?0:1;
+            const int row=y<125.0f?0:1;
             return 10+row*2+col;
         }
-        if(y>=190.0f&&y<static_cast<float>(height_-54)) {
-            const int index=static_cast<int>((y-190.0f)/27.0f);
+        if(y>=208.0f&&y<static_cast<float>(height_-54)) {
+            const int index=static_cast<int>((y-208.0f)/31.0f);
             return index>=0?50+index:-1;
         }
         if(y>=static_cast<float>(height_-48)) return 80; // RENAME
@@ -654,6 +654,8 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
             const int row=static_cast<int>((y-532.0f)/31.0f);
             return col>=0&&col<4&&row>=0&&row<2?170+row*4+col:-1;
         }
+        if(y>=598.0f&&y<632.0f) return 162;
+        if(y>=638.0f&&y<672.0f) return 163;
     }
     return -1;
 }
@@ -674,17 +676,17 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     const float rightW=static_cast<float>(rightPanelWidth());
 
     // Docked editor chrome: no bottom toolbar or bottom Inspector strip.
-    addRect(v,0,0,static_cast<float>(width_),42.0f,0.075f,0.090f,0.12f,1.0f,width_,height_);
+    addRect(v,0,0,static_cast<float>(width_),static_cast<float>(toolbarHeight()),0.075f,0.090f,0.12f,1.0f,width_,height_);
     addText(v,"KIX",12.0f,14.0f,1.8f,0.42f,0.78f,1.0f,width_,height_);
     addText(v,"3D WORLD EDITOR",52.0f,15.0f,1.1f,0.86f,0.91f,0.98f,width_,height_);
-    addRect(v,static_cast<float>(width_-300),6.0f,88.0f,29.0f,keyMapMode?0.12f:0.12f,keyMapMode?0.42f:0.19f,keyMapMode?0.34f:0.25f,1.0f,width_,height_);
-    addText(v,"KEY MAP",static_cast<float>(width_-291),17.0f,0.88f,1,1,1,width_,height_);
-    addRect(v,static_cast<float>(width_-204),6.0f,62.0f,29.0f,moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
-    addText(v,"MOVE",static_cast<float>(width_-194),17.0f,1.0f,1,1,1,width_,height_);
-    addRect(v,static_cast<float>(width_-137),6.0f,62.0f,29.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
-    addText(v,"SAVE",static_cast<float>(width_-127),17.0f,1.0f,1,1,1,width_,height_);
-    addRect(v,static_cast<float>(width_-70),6.0f,62.0f,29.0f,running?0.48f:0.16f,running?0.18f:0.40f,running?0.12f:0.28f,1.0f,width_,height_);
-    addText(v,running?"STOP":"RUN",static_cast<float>(width_-58),17.0f,1.0f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-314),5.0f,96.0f,40.0f,keyMapMode?0.12f:0.12f,keyMapMode?0.42f:0.19f,keyMapMode?0.34f:0.25f,1.0f,width_,height_);
+    addText(v,"KEY MAP",static_cast<float>(width_-306),21.0f,1.0f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-211),5.0f,60.0f,40.0f,moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
+    addText(v,"MOVE",static_cast<float>(width_-201),21.0f,1.05f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-145),5.0f,60.0f,40.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
+    addText(v,"SAVE",static_cast<float>(width_-135),21.0f,1.05f,1,1,1,width_,height_);
+    addRect(v,static_cast<float>(width_-79),5.0f,72.0f,40.0f,running?0.48f:0.16f,running?0.18f:0.40f,running?0.12f:0.28f,1.0f,width_,height_);
+    addText(v,running?"STOP":"RUN",static_cast<float>(width_-65),21.0f,1.05f,1,1,1,width_,height_);
 
     // Left asset dock and scene hierarchy.
     addRect(v,0.0f,42.0f,left,static_cast<float>(height_-42),0.070f,0.085f,0.11f,0.99f,width_,height_);
@@ -693,22 +695,22 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     const std::array<std::string,4> assetNames={"CUBE","SPHERE","PLANE","CYLINDER"};
     for(int i=0;i<4;++i) {
         const float x=8.0f+static_cast<float>(i%2)*(tileW+6.0f);
-        const float y=76.0f+static_cast<float>(i/2)*39.0f;
-        addRect(v,x,y,tileW,32.0f,0.13f,0.16f,0.21f,1.0f,width_,height_);
-        addText(v,assetNames[static_cast<std::size_t>(i)],x+5.0f,y+13.0f,0.82f,
+        const float y=82.0f+static_cast<float>(i/2)*45.0f;
+        addRect(v,x,y,tileW,38.0f,0.13f,0.16f,0.21f,1.0f,width_,height_);
+        addText(v,assetNames[static_cast<std::size_t>(i)],x+5.0f,y+16.0f,0.95f,
                 0.92f,0.95f,0.98f,width_,height_);
     }
-    addRect(v,0.0f,161.0f,left,1.0f,0.19f,0.24f,0.29f,1.0f,width_,height_);
-    addText(v,"SCENE",10.0f,174.0f,1.1f,0.58f,0.80f,0.98f,width_,height_);
-    const int maxRows=std::max(0,(height_-250)/27);
+    addRect(v,0.0f,177.0f,left,1.0f,0.19f,0.24f,0.29f,1.0f,width_,height_);
+    addText(v,"SCENE",10.0f,190.0f,1.2f,0.58f,0.80f,0.98f,width_,height_);
+    const int maxRows=std::max(0,(height_-265)/31);
     for(int i=0;i<static_cast<int>(scene.objects.size())&&i<maxRows;++i) {
-        const float y=190.0f+static_cast<float>(i)*27.0f;
+        const float y=208.0f+static_cast<float>(i)*31.0f;
         const bool active=i==selectedIndex;
-        addRect(v,5.0f,y, left-10.0f,24.0f,
+        addRect(v,5.0f,y, left-10.0f,28.0f,
                 active?0.12f:0.085f,active?0.28f:0.105f,active?0.34f:0.13f,1.0f,width_,height_);
         std::string name=upper(scene.objects[static_cast<std::size_t>(i)].name);
         if(name.size()>16U) name.resize(16U);
-        addText(v,name,11.0f,y+8.0f,0.88f,active?1.0f:0.78f,active?1.0f:0.84f,1.0f,width_,height_);
+        addText(v,name,11.0f,y+9.0f,0.98f,active?1.0f:0.78f,active?1.0f:0.84f,1.0f,width_,height_);
     }
     addRect(v,7.0f,static_cast<float>(height_-43),left-14.0f,34.0f,0.14f,0.18f,0.24f,1.0f,width_,height_);
     addText(v,"RENAME SELECTED",12.0f,static_cast<float>(height_-30),0.82f,0.95f,0.96f,1.0f,width_,height_);
@@ -735,10 +737,10 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
             const float cellW=(rightW-16.0f)/static_cast<float>(buttons.size());
             for(std::size_t i=0;i<buttons.size();++i) {
                 const float bx=right+8.0f+static_cast<float>(i)*cellW;
-                addRect(v,bx,buttonY,cellW-2.0f,26.0f,0.13f,0.17f,0.22f,1.0f,width_,height_);
+                addRect(v,bx,buttonY,cellW-2.0f,30.0f,0.13f,0.17f,0.22f,1.0f,width_,height_);
                 const float scale=std::min(0.92f,(cellW-5.0f)/(static_cast<float>(buttons[i].size())*6.0f));
                 const float textW=static_cast<float>(buttons[i].size())*6.0f*scale;
-                addText(v,buttons[i],bx+(cellW-2.0f-textW)*0.5f,buttonY+9.0f,scale,
+                addText(v,buttons[i],bx+(cellW-2.0f-textW)*0.5f,buttonY+11.0f,scale,
                         colorMode==1?0.95f:0.88f,0.94f,1.0f,width_,height_);
             }
         };
@@ -776,10 +778,16 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
             }
         }
     } else {
-        addText(v,"SELECT AN OBJECT",right+12.0f,94.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
-        addText(v,"TAP A SHAPE OR",right+12.0f,116.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
-        addText(v,"DRAG FROM ASSETS",right+12.0f,132.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
+        addText(v,"SELECT AN OBJECT",right+12.0f,94.0f,0.98f,0.78f,0.85f,0.92f,width_,height_);
+        addText(v,"TAP A SHAPE OR",right+12.0f,119.0f,0.98f,0.78f,0.85f,0.92f,width_,height_);
+        addText(v,"DRAG FROM ASSETS",right+12.0f,139.0f,0.98f,0.78f,0.85f,0.92f,width_,height_);
     }
+            addRect(v,right+8.0f,598.0f,rightW-16.0f,32.0f,0.15f,0.20f,0.27f,1.0f,width_,height_);
+        const std::string textureLabel=selected->textureName.empty()?"TEXTURE NONE":std::string("TEXTURE ")+upper(selected->textureName);
+        addText(v,textureLabel,right+13.0f,608.0f,0.92f,1.0f,1.0f,1.0f,width_,height_);
+
+    addRect(v,right+8.0f,638.0f,rightW-16.0f,32.0f,0.15f,0.20f,0.27f,1.0f,width_,height_);
+    addText(v,scene.skyboxEnabled?"SKYBOX ON":"SKYBOX OFF",right+13.0f,648.0f,0.95f,1,1,1,width_,height_);
 
     if(keyMapMode) {
         addText(v,"SELECT SLOT, THEN TAP A-Z TO ASSIGN",left+12.0f,static_cast<float>(viewportTop()+5),
@@ -789,8 +797,8 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
             const int row=key/13,col=key%13;
             const float kx=keyStart+static_cast<float>(col)*35.0f;
             const float ky=static_cast<float>(viewportTop()+25+row*31);
-            addRect(v,kx,ky,31.0f,26.0f,0.15f,0.19f,0.25f,1.0f,width_,height_);
-            addText(v,std::string(1,static_cast<char>('A'+key)),kx+11.0f,ky+8.0f,0.92f,1,1,1,width_,height_);
+            addRect(v,kx,ky,31.0f,29.0f,0.15f,0.19f,0.25f,1.0f,width_,height_);
+            addText(v,std::string(1,static_cast<char>('A'+key)),kx+11.0f,ky+9.0f,1.0f,1,1,1,width_,height_);
         }
     }
     if(keyMapMode||running) {
