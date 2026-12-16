@@ -117,12 +117,19 @@ void testAdvancedKixScript() {
         "scene \"Shapes\"\n"
         "camera_position 0 4 10\n"
         "camera_target 0 0 0\n"
+        "keymap 0 KEY_A 0.65 0.72\n"
+        "input_script\n"
+        "jump_force = 0.25\n"
+        "if key.map(KEY_A):\n"
+        "    y -= jump_force\n"
+        "end_input_script\n"
         "sphere \"Animated Ball\"\n"
         "position 1 2 3\n"
         "move 0 0.5 0\n"
         "rotate_speed 0 90 0\n"
         "material 0.2 0.8\n"
         "color 0.4 0.5 0.6\n"
+        "collision true\n"
         "end\n"
         "plane Ground\nscale 5 1 5\nend\n"
         "cylinder Pillar\nend\n";
@@ -137,6 +144,15 @@ void testAdvancedKixScript() {
     CHECK(near(scene.objects[0].rotatePerSecondDegrees.y,90.0f));
     CHECK(near(scene.objects[0].material.roughness,0.2f));
     CHECK(near(scene.objects[0].material.metallic,0.8f));
+    CHECK(scene.objects[0].collisionEnabled);
+    CHECK(scene.keyMap[0].keyName=="KEY_A");
+    CHECK(near(scene.keyMap[0].x,0.65f));
+    CHECK(scene.inputScript.find("if key.map(KEY_A):")!=std::string::npos);
+    std::array<bool,16> keysDown{};
+    keysDown[0]=true;
+    std::unordered_map<std::string,float> scriptVariables;
+    kix::KixScript::runInputScript(scene,0,keysDown,scriptVariables);
+    CHECK(near(scene.objects[0].position.y,1.75f));
     CHECK(near(scene.camera.position().z,10.0f));
     const std::string saved=kix::KixScript::serialize(scene);
     kix::SceneDocument restored;
@@ -147,6 +163,10 @@ void testAdvancedKixScript() {
     CHECK(near(restored.objects[0].rotationDegrees.z,scene.objects[0].rotationDegrees.z));
     CHECK(near(restored.objects[0].material.baseColor.y,scene.objects[0].material.baseColor.y));
     CHECK(near(restored.objects[0].material.metallic,scene.objects[0].material.metallic));
+    CHECK(restored.objects[0].collisionEnabled);
+    CHECK(restored.keyMap[0].keyName=="KEY_A");
+    CHECK(near(restored.keyMap[0].x,0.65f));
+    CHECK(restored.inputScript.find("jump_force = 0.25")!=std::string::npos);
     CHECK(near(restored.objects[0].movePerSecond.y,0.5f));
     CHECK(near(restored.camera.position().y,4.0f));
 }
@@ -167,6 +187,21 @@ void testGravityPhysics() {
     CHECK(near(scene.objects[1].position.y,-1.0f));
 }
 
+void testActiveCollision() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec left,right;
+    left.position={0.0f,4.0f,0.0f};
+    right.position={0.6f,4.0f,0.0f};
+    left.scale={0.5f,0.5f,0.5f};
+    right.scale={0.5f,0.5f,0.5f};
+    left.collisionEnabled=true;
+    right.collisionEnabled=true;
+    scene.objects={left,right};
+    std::vector<kix::Vector3> velocities;
+    kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-100.0f);
+    CHECK(scene.objects[1].position.x-scene.objects[0].position.x>=0.999f);
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -180,7 +215,7 @@ void testInvalidArguments() {
 }
 int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
-    testKixScript(); testAdvancedKixScript(); testGravityPhysics(); testInvalidArguments();
+    testKixScript(); testAdvancedKixScript(); testGravityPhysics(); testActiveCollision(); testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";
     return 0;
