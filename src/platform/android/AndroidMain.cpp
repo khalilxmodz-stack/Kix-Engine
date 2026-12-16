@@ -22,6 +22,8 @@
 #include <vector>
 #include <kix/render/GLES3Renderer.hpp>
 #include <kix/physics/PhysicsWorld.hpp>
+#include <kix/script/LuaRuntime.hpp>
+#include <kix/core/LegacySceneImporter.hpp>
 
 #define KIX_LOG_TAG "KixEngine"
 #define KIX_LOGE(...) __android_log_print(ANDROID_LOG_ERROR,KIX_LOG_TAG,__VA_ARGS__)
@@ -34,6 +36,7 @@ struct AppState {
     EGLContext context{EGL_NO_CONTEXT};
     kix::GLES3Renderer renderer;
     kix::SceneDocument scene;
+    kix::LuaRuntime lua;
     bool rendererReady{false};
     bool firstFrameLogged{false};
     bool moveMode{false};
@@ -46,7 +49,10 @@ struct AppState {
     int activeVirtualButton{-1};
     std::array<bool,16> virtualButtonDown{};
     std::array<bool,16> hardwareButtonDown{};
-    std::unordered_map<std::string,float> scriptVariables;
+    bool luaScriptFailed{false};
+    bool joystickActive{false};
+    int joystickPointerId{-1};
+    float joystickX{0.0f},joystickY{0.0f};
     int draggingAxis{-1};
     float lastFrameTime{0.0f};
     std::vector<kix::Vector3> velocities;
@@ -63,6 +69,8 @@ struct AppState {
     int activeAxis{0};
     timespec start{};
     std::string savePath;
+    std::string scriptPath;
+    std::string mainScript;
 };
 
 std::string readAsset(AAssetManager* manager,const char* name) {
@@ -89,7 +97,7 @@ bool saveScene(const AppState& state) {
     {
         std::ofstream output(temporary,std::ios::binary|std::ios::trunc);
         if(!output) return false;
-        const std::string source=kix::KixScript::serialize(state.scene);
+        const std::string source=kix::LuaRuntime::serializeScene(state.scene);
         output.write(source.data(),static_cast<std::streamsize>(source.size()));
         output.flush();
         if(!output.good()) {
@@ -103,6 +111,31 @@ bool saveScene(const AppState& state) {
         return false;
     }
     return true;
+}
+void updateJoystick(AppState& state,float x,float y,int screenHeight) {
+    const float centerX=static_cast<float>(state.renderer.leftPanelWidth())+78.0f;
+    const float centerY=static_cast<float>(screenHeight)-105.0f;
+    float dx=(x-centerX)/45.0f;
+    float dy=(centerY-y)/45.0f;
+    const float magnitude=std::sqrt(dx*dx+dy*dy);
+    if(magnitude>1.0f){dx/=magnitude;dy/=magnitude;}
+    state.joystickX=std::clamp(dx,-1.0f,1.0f);
+    state.joystickY=std::clamp(dy,-1.0f,1.0f);
+}
+void loadTextureAssets(android_app* app,AppState& state) {
+    const std::array<std::pair<const char*,const char*>,2> samples={{
+        {"checker","textures/checker.ppm"},{"stone","textures/stone.ppm"}
+    }};
+    for(const auto& item:samples) {
+        const std::string source=readAsset(app->activity->assetManager,item.second);
+        if(source.empty()) {
+            KIX_LOGW("Texture asset missing: %s",item.second);
+            continue;
+        }
+        std::string error;
+        if(!state.renderer.loadTexturePPM(item.first,source,&error))
+            KIX_LOGE("Texture load failed (%s): %s",item.first,error.c_str());
+    }
 }
 float pointerDistance(const AInputEvent* event) {
     if(AMotionEvent_getPointerCount(event)<2) return 0.0f;
@@ -269,6 +302,20 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         if(selectedObject(state)) state.colorPaletteMode=!state.colorPaletteMode;
         return;
     }
+    if(action==162) {
+        if(auto* object=selectedObject(state)) {
+            if(object->textureName.empty()) object->textureName="checker";
+            else if(object->textureName=="checker") object->textureName="stone";
+            else object->textureName.clear();
+            saveScene(state);
+        }
+        return;
+    }
+    if(action==163) {
+        state.scene.skyboxEnabled=!state.scene.skyboxEnabled;
+        saveScene(state);
+        return;
+    }
     if(action>=170&&action<=177) {
         if(auto* object=selectedObject(state)) {
             static const std::array<kix::Vector3,8> palette={{
@@ -367,6 +414,19 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             }
         }
         const bool viewportTouch=x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop());
+        if(state->running&&viewportTouch) {
+            const float centerX=viewLeft+78.0f;
+            const float centerY=static_cast<float>(ANativeWindow_getHeight(app->window))-105.0f;
+            const float jx=x-centerX,jy=y-centerY;
+            if(jx*jx+jy*jy<=82.0f*82.0f) {
+                state->joystickActive=true;
+                state->joystickPointerId=AMotionEvent_getPointerId(event,0);
+                updateJoystick(*state,x,y,ANativeWindow_getHeight(app->window));
+                state->pressedAction=-1;
+                state->pinchDistance=0.0f;
+                return 1;
+            }
+        }
         // Direct world-axis handles work even when MOVE mode is not toggled.
         if(viewportTouch&&selectedObject(*state)) {
             state->draggingAxis=state->renderer.pickGizmoAxis(state->scene,state->selectedIndex,x,y);
@@ -392,6 +452,12 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             return 1;
         }
         if(state->activeVirtualButton>=0) return 1;
+        if(state->joystickActive) {
+            updateJoystick(*state,x,y,ANativeWindow_getHeight(app->window));
+            state->lastX=x;
+            state->lastY=y;
+            return 1;
+        }
         if(pointerCount>=2U) {
             const float distance=pointerDistance(event);
             if(state->pinchDistance>0.0f&&distance>0.0f)
@@ -425,6 +491,12 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         return 1;
     }
     if(action==AMOTION_EVENT_ACTION_POINTER_UP) {
+        const int pointerIndex=(AMotionEvent_getAction(event)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+        if(state->joystickPointerId>=0&&AMotionEvent_getPointerId(event,pointerIndex)==state->joystickPointerId) {
+            state->joystickActive=false;
+            state->joystickPointerId=-1;
+            state->joystickX=state->joystickY=0.0f;
+        }
         state->pinchDistance=0.0f;
         return 1;
     }
@@ -468,6 +540,9 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             }
         }
         state->touchActive=false;
+        state->joystickActive=false;
+        state->joystickPointerId=-1;
+        state->joystickX=state->joystickY=0.0f;
         state->pressedAction=-1;
         if(state->activeVirtualButton>=0)
             state->virtualButtonDown[static_cast<std::size_t>(state->activeVirtualButton)]=false;
@@ -547,6 +622,7 @@ bool initializeGraphics(android_app* app,AppState& state) {
         releaseGraphics(state); return false;
     }
     state.rendererReady=true;
+    loadTextureAssets(app,state);
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
     KIX_LOGI("KIX_STARTUP_READY: editor initialized (%d x %d), objects=%zu",
@@ -596,33 +672,41 @@ void android_main(android_app* app) {
     sigaction(SIGBUS,&crashAction,nullptr);
     sigaction(SIGILL,&crashAction,nullptr);
     AppState state;
-    state.savePath=std::string(app->activity->internalDataPath)+"/main.kix";
+    state.savePath=std::string(app->activity->internalDataPath)+"/scene.lua";
+    state.scriptPath=std::string(app->activity->internalDataPath)+"/main.lua";
     std::string source=readFile(state.savePath);
-    const bool loadingUserScene=!source.empty();
-    const bool migrateOldScene=loadingUserScene&&source.find("# KixScript 0.7")==std::string::npos;
-    if(source.empty()) source=readAsset(app->activity->assetManager,"main.kix");
     std::string error;
-    const bool loadedScene=kix::KixScript::parse(source,state.scene,&error);
-    if(!loadedScene) {
-        KIX_LOGE("Could not parse main.kix: %s",error.c_str());
-        state.scene=kix::SceneDocument{};
-        kix::SceneObjectSpec cube;
-        cube.name="First Cube";
-        cube.spin=true;
-        state.scene.objects.push_back(cube);
-    } else if(migrateOldScene) {
-        // One-time upgrade: older saved scenes remain intact except for more readable primitive scale.
-        for(auto& object:state.scene.objects) {
-            if(object.type==kix::PrimitiveType::Plane) continue;
-            object.scale.x=std::clamp(object.scale.x*1.35f,0.05f,50.0f);
-            object.scale.y=std::clamp(object.scale.y*1.35f,0.05f,50.0f);
-            object.scale.z=std::clamp(object.scale.z*1.35f,0.05f,50.0f);
+    bool loadedScene=false;
+    bool migratedLegacy=false;
+    if(source.empty()) {
+        const std::string oldScene=readFile(std::string(app->activity->internalDataPath)+"/main.kix");
+        if(!oldScene.empty()) {
+            migratedLegacy=kix::LegacySceneImporter::import07Scene(oldScene,state.scene,&error);
+            if(!migratedLegacy) KIX_LOGE("Legacy scene migration failed: %s",error.c_str());
         }
+        if(!migratedLegacy) source=readAsset(app->activity->assetManager,"scene.lua");
+    }
+    if(migratedLegacy) loadedScene=true;
+    else loadedScene=state.lua.loadScene(source,state.scene,&error);
+    if(!loadedScene) {
+        KIX_LOGE("Could not load scene.lua: %s",error.c_str());
+        state.scene=kix::SceneDocument{};
+        kix::SceneObjectSpec cube;cube.name="First Cube";cube.spin=true;
+        state.scene.objects.push_back(cube);
+    }
+    if(migratedLegacy) {
+        KIX_LOGI("Migrated previous main.kix scene to scene.lua");
         saveScene(state);
     }
-    KIX_LOGI("KIX_STARTUP_STAGE: scene loaded=%d objects=%zu scriptBytes=%zu",
+    state.mainScript=readFile(state.scriptPath);
+    if(state.mainScript.empty()) state.mainScript=readAsset(app->activity->assetManager,"main.lua");
+    if(!state.lua.loadScript(state.mainScript,&error)) {
+        KIX_LOGE("Could not load main.lua: %s",error.c_str());
+        state.luaScriptFailed=true;
+    }
+    KIX_LOGI("KIX_STARTUP_STAGE: Lua scene loaded=%d objects=%zu scriptBytes=%zu",
              loadedScene?1:0,static_cast<std::size_t>(state.scene.objects.size()),
-             static_cast<std::size_t>(state.scene.inputScript.size()));
+             static_cast<std::size_t>(state.mainScript.size()));
     state.selectedIndex=state.scene.objects.empty()?-1:0;
     state.velocities.resize(state.scene.objects.size());
     app->userData=&state;
@@ -648,12 +732,20 @@ void android_main(android_app* app) {
             std::array<bool,16> mappedKeys{};
             for(std::size_t i=0;i<mappedKeys.size();++i)
                 mappedKeys[i]=state.virtualButtonDown[i]||state.hardwareButtonDown[i];
-            if(state.running) kix::KixScript::runInputScript(state.scene,state.selectedIndex,mappedKeys,state.scriptVariables);
+            if(state.running&&!state.luaScriptFailed) {
+                std::string luaError;
+                if(!state.lua.update(delta,state.scene,state.selectedIndex,state.joystickX,state.joystickY,
+                                     state.joystickActive,mappedKeys,&luaError)) {
+                    KIX_LOGE("KIX_LUA_RUNTIME_ERROR: %s",luaError.c_str());
+                    state.luaScriptFailed=true;
+                }
+            }
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
             state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
                                          state.running,state.keyMapMode,state.colorPaletteMode,
                                          state.selectedKeyMapButton,mappedKeys,
+                                         state.joystickX,state.joystickY,state.joystickActive,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
             if(!state.firstFrameLogged) {
