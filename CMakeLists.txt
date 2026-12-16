@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(KixEngine VERSION 0.2.0 LANGUAGES C CXX)
+project(KixEngine VERSION 0.3.0 LANGUAGES C CXX)
 
 option(KIX_BUILD_TESTS "Build Kix Engine tests" ON)
 option(KIX_BUILD_EXAMPLES "Build Kix Engine examples" ON)
@@ -10,6 +10,7 @@ add_library(kix_core STATIC
     src/kix/core/Node.cpp
     src/kix/core/Scene.cpp
     src/kix/script/KixScript.cpp
+    src/kix/render/Mesh.cpp
 )
 add_library(Kix::Core ALIAS kix_core)
 target_include_directories(kix_core PUBLIC

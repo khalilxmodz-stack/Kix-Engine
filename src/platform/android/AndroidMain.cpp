@@ -1,9 +1,14 @@
 #include <android/asset_manager.h>
+#include <android/input.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <time.h>
+#include <cstdio>
+#include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <kix/render/GLES3Renderer.hpp>
 
@@ -19,105 +24,292 @@ struct AppState {
     kix::GLES3Renderer renderer;
     kix::SceneDocument scene;
     bool rendererReady{false};
+    bool moveMode{false};
+    bool touchActive{false};
+    float lastX{0.0f},lastY{0.0f};
+    float downX{0.0f},downY{0.0f};
+    float pinchDistance{0.0f};
+    int toolbarButton{-1};
+    int selectedIndex{-1};
     timespec start{};
+    std::string savePath;
 };
-std::string readAsset(AAssetManager* manager,const char* name){
+
+std::string readAsset(AAssetManager* manager,const char* name) {
     AAsset* asset=AAssetManager_open(manager,name,AASSET_MODE_BUFFER);
-    if(!asset)return {};
+    if(!asset) return {};
     const off_t length=AAsset_getLength(asset);
     std::string content(static_cast<std::size_t>(length),'\0');
     const int bytes=AAsset_read(asset,content.data(),static_cast<std::size_t>(length));
     AAsset_close(asset);
-    if(bytes<0)return {};
-    content.resize(static_cast<std::size_t>(bytes));return content;
+    if(bytes<0) return {};
+    content.resize(static_cast<std::size_t>(bytes));
+    return content;
 }
-void releaseGraphics(AppState& state){
-    if(state.display!=EGL_NO_DISPLAY){
+
+std::string readFile(const std::string& path) {
+    std::ifstream input(path,std::ios::binary);
+    if(!input) return {};
+    std::ostringstream content;
+    content<<input.rdbuf();
+    return content.str();
+}
+
+bool saveScene(const AppState& state) {
+    if(state.savePath.empty()) return false;
+    const std::string temporary=state.savePath+".tmp";
+    {
+        std::ofstream output(temporary,std::ios::binary|std::ios::trunc);
+        if(!output) return false;
+        const std::string source=kix::KixScript::serialize(state.scene);
+        output.write(source.data(),static_cast<std::streamsize>(source.size()));
+        output.flush();
+        if(!output.good()) return false;
+    }
+    if(std::rename(temporary.c_str(),state.savePath.c_str())!=0) {
+        std::remove(state.savePath.c_str());
+        if(std::rename(temporary.c_str(),state.savePath.c_str())!=0) {
+            std::remove(temporary.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+
+float pointerDistance(const AInputEvent* event) {
+    if(AMotionEvent_getPointerCount(event)<2) return 0.0f;
+    const float dx=AMotionEvent_getX(event,0)-AMotionEvent_getX(event,1);
+    const float dy=AMotionEvent_getY(event,0)-AMotionEvent_getY(event,1);
+    return std::sqrt(dx*dx+dy*dy);
+}
+
+void selectNext(AppState& state) {
+    if(state.scene.objects.empty()) { state.selectedIndex=-1; return; }
+    state.selectedIndex=(state.selectedIndex+1)%static_cast<int>(state.scene.objects.size());
+}
+
+void addPrimitive(AppState& state,kix::PrimitiveType type,const char* baseName) {
+    kix::SceneObjectSpec object;
+    object.type=type;
+    const std::size_t number=state.scene.objects.size()+1U;
+    object.name=std::string(baseName)+" "+std::to_string(number);
+    const float x=static_cast<float>(static_cast<int>(number%3U)-1)*1.65f;
+    const float z=-static_cast<float>((number-1U)/3U)*1.5f;
+    object.position={x,0.0f,z};
+    if(type==kix::PrimitiveType::Plane) {
+        object.scale={1.35f,1.0f,1.35f};
+        object.material.baseColor={0.25f,0.55f,0.32f};
+    } else if(type==kix::PrimitiveType::Sphere) {
+        object.material.baseColor={0.30f,0.68f,0.98f};
+        object.material.roughness=0.28f;
+    } else if(type==kix::PrimitiveType::Cylinder) {
+        object.material.baseColor={0.95f,0.57f,0.20f};
+    } else {
+        object.material.baseColor={0.95f,0.34f,0.31f};
+    }
+    state.scene.objects.push_back(object);
+    state.selectedIndex=static_cast<int>(state.scene.objects.size())-1;
+}
+
+void handleToolbar(AppState& state,int button) {
+    switch(button) {
+        case 0: addPrimitive(state,kix::PrimitiveType::Cube,"Cube"); break;
+        case 1: addPrimitive(state,kix::PrimitiveType::Sphere,"Sphere"); break;
+        case 2: addPrimitive(state,kix::PrimitiveType::Plane,"Plane"); break;
+        case 3: addPrimitive(state,kix::PrimitiveType::Cylinder,"Cylinder"); break;
+        case 4: selectNext(state); break;
+        case 5: state.moveMode=!state.moveMode; break;
+        case 6:
+            if(saveScene(state)) KIX_LOGI("Scene saved to %s",state.savePath.c_str());
+            else KIX_LOGE("Could not save scene to %s",state.savePath.c_str());
+            break;
+        default: break;
+    }
+}
+
+int32_t handleInput(android_app*,AInputEvent* event) {
+    auto* state=static_cast<AppState*>(event?nullptr:nullptr);
+    (void)state;
+    return 0;
+}
+
+int32_t onInput(android_app* app,AInputEvent* event) {
+    auto* state=static_cast<AppState*>(app->userData);
+    if(!state||AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION) return 0;
+    const int action=AMotionEvent_getAction(event)&AMOTION_EVENT_ACTION_MASK;
+    const float x=AMotionEvent_getX(event,0);
+    const float y=AMotionEvent_getY(event,0);
+    const std::size_t pointerCount=AMotionEvent_getPointerCount(event);
+
+    if(action==AMOTION_EVENT_ACTION_DOWN) {
+        state->touchActive=true;
+        state->lastX=state->downX=x;
+        state->lastY=state->downY=y;
+        state->toolbarButton=state->rendererReady?state->renderer.editorButtonAt(x,y):-1;
+        state->pinchDistance=pointerDistance(event);
+        return 1;
+    }
+    if(action==AMOTION_EVENT_ACTION_POINTER_DOWN) {
+        state->pinchDistance=pointerDistance(event);
+        return 1;
+    }
+    if(action==AMOTION_EVENT_ACTION_MOVE&&state->touchActive&&state->rendererReady) {
+        if(pointerCount>=2U) {
+            const float distance=pointerDistance(event);
+            if(state->pinchDistance>0.0f&&distance>0.0f)
+                state->scene.camera.zoom((state->pinchDistance-distance)*0.003f);
+            state->pinchDistance=distance;
+        } else {
+            const float dx=x-state->lastX;
+            const float dy=y-state->lastY;
+            if(state->downY>static_cast<float>(state->renderer.toolbarHeight())) {
+                if(state->moveMode&&state->selectedIndex>=0&&
+                   state->selectedIndex<static_cast<int>(state->scene.objects.size())) {
+                    auto& object=state->scene.objects[static_cast<std::size_t>(state->selectedIndex)];
+                    object.position.x+=dx*0.010f;
+                    object.position.y-=dy*0.010f;
+                } else {
+                    state->scene.camera.orbit(-dx*0.008f,-dy*0.008f);
+                }
+            }
+        }
+        state->lastX=x;
+        state->lastY=y;
+        return 1;
+    }
+    if(action==AMOTION_EVENT_ACTION_POINTER_UP) {
+        state->pinchDistance=0.0f;
+        return 1;
+    }
+    if(action==AMOTION_EVENT_ACTION_UP||action==AMOTION_EVENT_ACTION_CANCEL) {
+        if(action==AMOTION_EVENT_ACTION_UP&&state->toolbarButton>=0&&
+           std::abs(x-state->downX)<18.0f&&std::abs(y-state->downY)<18.0f)
+            handleToolbar(*state,state->toolbarButton);
+        state->touchActive=false;
+        state->toolbarButton=-1;
+        state->pinchDistance=0.0f;
+        return 1;
+    }
+    return 0;
+}
+
+void releaseGraphics(AppState& state) {
+    if(state.display!=EGL_NO_DISPLAY) {
         eglMakeCurrent(state.display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
-        if(state.rendererReady){state.renderer.shutdown();state.rendererReady=false;}
-        if(state.context!=EGL_NO_CONTEXT)eglDestroyContext(state.display,state.context);
-        if(state.surface!=EGL_NO_SURFACE)eglDestroySurface(state.display,state.surface);
+        if(state.rendererReady) { state.renderer.shutdown(); state.rendererReady=false; }
+        if(state.context!=EGL_NO_CONTEXT) eglDestroyContext(state.display,state.context);
+        if(state.surface!=EGL_NO_SURFACE) eglDestroySurface(state.display,state.surface);
         eglTerminate(state.display);
     }
-    state.display=EGL_NO_DISPLAY;state.context=EGL_NO_CONTEXT;state.surface=EGL_NO_SURFACE;
+    state.display=EGL_NO_DISPLAY;
+    state.context=EGL_NO_CONTEXT;
+    state.surface=EGL_NO_SURFACE;
 }
-bool initializeGraphics(android_app* app,AppState& state){
-    if(state.display!=EGL_NO_DISPLAY)return true;
+
+bool initializeGraphics(android_app* app,AppState& state) {
+    if(state.display!=EGL_NO_DISPLAY) return true;
     state.display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if(state.display==EGL_NO_DISPLAY||!eglInitialize(state.display,nullptr,nullptr)){
-        KIX_LOGE("Could not initialize EGL");releaseGraphics(state);return false;
+    if(state.display==EGL_NO_DISPLAY||!eglInitialize(state.display,nullptr,nullptr)) {
+        KIX_LOGE("Could not initialize EGL"); releaseGraphics(state); return false;
     }
     const EGLint configAttributes[]={
         EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT_KHR,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
         EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE
     };
-    EGLConfig config{};EGLint configCount=0;
-    if(!eglChooseConfig(state.display,configAttributes,&config,1,&configCount)||configCount<1){
-        KIX_LOGE("No EGL config supports OpenGL ES 3");releaseGraphics(state);return false;
+    EGLConfig config{}; EGLint configCount=0;
+    if(!eglChooseConfig(state.display,configAttributes,&config,1,&configCount)||configCount<1) {
+        KIX_LOGE("No EGL config supports OpenGL ES 3"); releaseGraphics(state); return false;
     }
     const EGLint contextAttributes[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
     state.context=eglCreateContext(state.display,config,EGL_NO_CONTEXT,contextAttributes);
     state.surface=eglCreateWindowSurface(state.display,config,app->window,nullptr);
     if(state.context==EGL_NO_CONTEXT||state.surface==EGL_NO_SURFACE||
-       !eglMakeCurrent(state.display,state.surface,state.surface,state.context)){
-        KIX_LOGE("Could not create EGL window/context");releaseGraphics(state);return false;
+       !eglMakeCurrent(state.display,state.surface,state.surface,state.context)) {
+        KIX_LOGE("Could not create EGL window/context"); releaseGraphics(state); return false;
     }
     EGLint width=1,height=1;
     eglQuerySurface(state.display,state.surface,EGL_WIDTH,&width);
     eglQuerySurface(state.display,state.surface,EGL_HEIGHT,&height);
     std::string error;
-    if(!state.renderer.initialize(&error)){
-        KIX_LOGE("Renderer initialization failed: %s",error.c_str());releaseGraphics(state);return false;
+    if(!state.renderer.initialize(&error)) {
+        KIX_LOGE("Renderer initialization failed: %s",error.c_str());
+        releaseGraphics(state);
+        return false;
     }
-    state.rendererReady=true;state.renderer.resize(width,height);clock_gettime(CLOCK_MONOTONIC,&state.start);
-    KIX_LOGI("OpenGL ES 3.0 renderer initialized (%d x %d)",width,height);return true;
+    state.rendererReady=true;
+    state.renderer.resize(width,height);
+    clock_gettime(CLOCK_MONOTONIC,&state.start);
+    KIX_LOGI("OpenGL ES 3.0 editor initialized (%d x %d)",width,height);
+    return true;
 }
-void handleCommand(android_app* app,int32_t command){
+
+void handleCommand(android_app* app,int32_t command) {
     auto* state=static_cast<AppState*>(app->userData);
-    if(!state)return;
-    if(command==APP_CMD_INIT_WINDOW){
-        if(app->window)initializeGraphics(app,*state);
-    }else if(command==APP_CMD_TERM_WINDOW){
+    if(!state) return;
+    if(command==APP_CMD_INIT_WINDOW) {
+        if(app->window) initializeGraphics(app,*state);
+    } else if(command==APP_CMD_TERM_WINDOW) {
         releaseGraphics(*state);
-    }else if(command==APP_CMD_WINDOW_RESIZED){
-        if(state->display!=EGL_NO_DISPLAY&&state->surface!=EGL_NO_SURFACE){
-            EGLint w=1,h=1;eglQuerySurface(state->display,state->surface,EGL_WIDTH,&w);
-            eglQuerySurface(state->display,state->surface,EGL_HEIGHT,&h);state->renderer.resize(w,h);
+    } else if(command==APP_CMD_WINDOW_RESIZED) {
+        if(state->display!=EGL_NO_DISPLAY&&state->surface!=EGL_NO_SURFACE) {
+            EGLint width=1,height=1;
+            eglQuerySurface(state->display,state->surface,EGL_WIDTH,&width);
+            eglQuerySurface(state->display,state->surface,EGL_HEIGHT,&height);
+            state->renderer.resize(width,height);
         }
+    } else if(command==APP_CMD_SAVE_STATE) {
+        if(!state->savePath.empty()) saveScene(*state);
+    } else if(command==APP_CMD_PAUSE) {
+        if(!state->savePath.empty()) saveScene(*state);
     }
 }
-float elapsed(const timespec& start){
-    timespec now{};clock_gettime(CLOCK_MONOTONIC,&now);
+
+float elapsed(const timespec& start) {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC,&now);
     return static_cast<float>(now.tv_sec-start.tv_sec)+
            static_cast<float>(now.tv_nsec-start.tv_nsec)*1.0e-9f;
 }
 }
 
-void android_main(android_app* app){
+void android_main(android_app* app) {
     AppState state;
-    const std::string source=readAsset(app->activity->assetManager,"main.kix");
+    state.savePath=std::string(app->activity->internalDataPath)+"/main.kix";
+    std::string source=readFile(state.savePath);
+    if(source.empty()) source=readAsset(app->activity->assetManager,"main.kix");
     std::string error;
-    if(!kix::KixScript::parse(source,state.scene,&error)){
+    if(!kix::KixScript::parse(source,state.scene,&error)) {
         KIX_LOGE("Could not parse main.kix: %s",error.c_str());
         state.scene=kix::SceneDocument{};
-        state.scene.cubes.push_back(kix::CubeSpec{});
-        state.scene.cubes.front().spin=true;
+        kix::SceneObjectSpec cube;
+        cube.name="First Cube";
+        cube.spin=true;
+        state.scene.objects.push_back(cube);
     }
-    app->userData=&state;app->onAppCmd=handleCommand;
-    while(!app->destroyRequested){
-        int events=0;android_poll_source* sourceEvent=nullptr;
+    state.selectedIndex=state.scene.objects.empty()?-1:0;
+    app->userData=&state;
+    app->onAppCmd=handleCommand;
+    app->onInputEvent=onInput;
+
+    while(!app->destroyRequested) {
+        int events=0;
+        android_poll_source* sourceEvent=nullptr;
         while(ALooper_pollOnce(state.display==EGL_NO_DISPLAY?-1:0,nullptr,&events,
-                               reinterpret_cast<void**>(&sourceEvent))>=0){
-            if(sourceEvent)sourceEvent->process(app,sourceEvent);
-            if(app->destroyRequested)break;
+                               reinterpret_cast<void**>(&sourceEvent))>=0) {
+            if(sourceEvent) sourceEvent->process(app,sourceEvent);
+            if(app->destroyRequested) break;
         }
-        if(app->destroyRequested)break;
-        if(state.rendererReady&&state.display!=EGL_NO_DISPLAY){
+        if(app->destroyRequested) break;
+        if(state.rendererReady&&state.display!=EGL_NO_DISPLAY) {
             state.renderer.draw(state.scene,elapsed(state.start));
-            if(!eglSwapBuffers(state.display,state.surface)){
+            std::string selectedName="NONE";
+            if(state.selectedIndex>=0&&state.selectedIndex<static_cast<int>(state.scene.objects.size()))
+                selectedName=state.scene.objects[static_cast<std::size_t>(state.selectedIndex)].name;
+            state.renderer.drawEditorUI(state.selectedIndex,state.moveMode,selectedName);
+            if(!eglSwapBuffers(state.display,state.surface))
                 KIX_LOGE("eglSwapBuffers failed: 0x%x",eglGetError());
-            }
         }
     }
+    if(!state.savePath.empty()) saveScene(state);
     releaseGraphics(state);
 }

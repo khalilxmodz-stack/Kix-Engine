@@ -1,51 +1,86 @@
 # Kix Engine
 
-Kix Engine is an open-source 3D game-engine project built with **C++17**. Its runtime is native, with an Android **OpenGL ES 3.0** renderer and a tiny scene language called **KixScript**.
+Kix Engine is an open-source native 3D engine written in **C++17**. It currently uses **OpenGL ES 3.0** on Android and a deliberately simple scene language named **KixScript**.
 
-> **Current status: 0.2.0 — first 3D renderer milestone.** The Android app creates an OpenGL ES 3.0 context and renders a rotating, colored 3D cube. This is an early renderer demo, not yet a full editor or production-ready engine.
+> **Current status: 0.3.0 — primitive meshes, a movable camera, materials, animation commands, and a basic touch scene editor.** This is an early engine/editor milestone, not a finished general-purpose engine.
 
 ## What is implemented
 
-- C++17 core: Vector3, Quaternion, Matrix4, Transform, Node, and Scene.
-- KixScript parser for scene names, cubes, position, rotation, scale, color, and spin.
-- OpenGL ES 3.0 shaders, vertex/index buffers, depth testing, perspective projection, and cube drawing.
-- Android NativeActivity window and EGL context lifecycle.
-- Android APK build for ARM64 (arm64-v8a) and ARM32 (armeabi-v7a).
-- Automated Linux and Windows builds with C++ tests.
+- Portable C++17 core with Vector3, Quaternion, Matrix4, Transform, Node, Scene, and Camera3D.
+- Procedural **Cube, Sphere, Plane, and Cylinder** meshes with indexed triangles and normals.
+- Mesh vertex/index data and basic Material properties: base color, roughness, and metallic.
+- OpenGL ES 3.0 shader, GPU mesh buffers, depth testing, camera projection, normal-based directional lighting, and basic material shading.
+- KixScript support for object shapes, transforms, materials, camera position/target, movement, and rotation over time.
+- Android NativeActivity editor toolbar to add shapes, cycle the selected object, switch to move mode, and save.
+- Touch camera controls: drag to orbit, pinch to zoom; in Move mode drag the selected object on the X/Y plane.
+- Scene files are saved as `main.kix` in the app-private directory and loaded on the next launch.
+- Android APK build for ARM64 (`arm64-v8a`) and ARM32 (`armeabi-v7a`), plus Linux and Windows core builds/tests.
 
-## The easy language: KixScript
+## KixScript — a very small scene language
 
-You do not need to write C++ to describe a basic scene. KixScript is intentionally much smaller than Python: no variables, classes, braces, semicolons, or complicated syntax. It is a scene-description language, not a general-purpose replacement for Python.
-
-Create a file named main.kix:
+KixScript is intentionally smaller than Python. It is a beginner-friendly way to describe a 3D scene, not a full general-purpose programming language.
 
 ```text
 scene "My First World"
+camera_position 0 3 9
+camera_target 0 0 0
 
-cube "Player"
+plane "Ground"
+position 0 -1 0
+scale 5 1 5
+color 0.25 0.45 0.30
+material 0.9 0.0
+end
+
+sphere "Moving Ball"
 position 0 0 0
-rotation 20 35 0
 scale 1 1 1
 color 0.2 0.7 1.0
-spin true
+material 0.25 0.2
+move 0 0.5 0
+rotate_speed 0 90 0
+end
+
+cylinder "Pillar"
+position 2 0 0
+color 1 0.5 0.2
 end
 ```
 
-Available commands:
+### Supported commands
 
 | Command | Meaning |
 |---|---|
-| scene "Name" | Start a scene |
-| cube "Name" | Create a cube |
-| position X Y Z | Move it |
-| rotation X Y Z | Rotate in degrees |
-| scale X Y Z | Change its size |
-| color R G B | Set color values from 0 to 1 |
-| spin true | Rotate the cube automatically |
-| end | Finish the cube |
-| # comment | Add a comment |
+| `scene "Name"` | Start a scene |
+| `camera_position X Y Z` | Set camera position |
+| `camera_target X Y Z` | Set the camera look-at target |
+| `cube "Name"` | Create a cube |
+| `sphere "Name"` | Create a sphere |
+| `plane "Name"` | Create a plane |
+| `cylinder "Name"` | Create a cylinder |
+| `position X Y Z` | Set object position |
+| `rotation X Y Z` | Set initial rotation in degrees |
+| `scale X Y Z` | Set object scale |
+| `color R G B` | Set base color; values are 0..1 |
+| `material ROUGHNESS METALLIC` | Set basic material values; both are 0..1 |
+| `move X Y Z` | Move continuously in units per second |
+| `rotate_speed X Y Z` | Rotate continuously in degrees per second |
+| `spin true/false` | Legacy cube spin command |
+| `end` | Finish the current object |
+| `# comment` | Add a comment |
 
-Multiple cubes can be described by adding more cube/end blocks. A malformed script reports its line number rather than silently accepting unknown commands.
+All four primitive shapes support transforms, color, material, and animation commands. A malformed script reports its line number and does not replace the previous parsed scene.
+
+## Mobile editor controls
+
+The editor is designed for landscape phones. The toolbar actions are:
+
+- **CUBE / SPHERE / PLANE / CYL** — create a new primitive.
+- **NEXT** — select the next object in the scene.
+- **MOVE** — toggle object movement mode. Drag in the viewport to move the selected object on X/Y.
+- **SAVE** — write the current scene to app-private `main.kix`.
+
+In normal mode, one-finger drag orbits the camera and two-finger pinch zooms. The saved scene loads automatically at the next start. The current editor uses a simple selection cycle; tap-to-pick, undo/redo, and a numeric inspector are not implemented yet.
 
 ## Build and run on Android
 
@@ -53,21 +88,10 @@ Requirements: Android SDK, Android NDK 27.2.12479018, CMake 3.22.1, JDK 17, and 
 
 ```sh
 gradle --no-daemon :app:assembleDebug
-```
-
-APK output:
-
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-Install on a connected device:
-
-```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app opens in landscape mode and displays the rotating cube. The sample scene is loaded from app/src/main/assets/main.kix.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Build and test the desktop core
 
@@ -80,19 +104,10 @@ ctest --test-dir build --output-on-failure
 ./build/kix_basic_scene
 ```
 
-The desktop example tests the KixScript scene parser and core scene creation. The GLES renderer is currently built for the Android NativeActivity target.
+Desktop tests cover camera math, primitive mesh generation, KixScript parsing/serialization, and the existing scene graph. The GLES renderer and touch editor are built as part of the Android target.
 
 ## GitHub Actions
 
-Every push to main builds and tests Linux and Windows, then builds the Android debug APK for both ARM ABIs. The APK is published as a workflow artifact.
+Every push to `main` builds and tests Linux and Windows, then builds the Android debug APK with both ARM ABIs. The APK is published as a workflow artifact.
 
-## Next milestones
-
-1. Camera controls and input.
-2. Mesh resources and loading external 3D models.
-3. Textures, materials, and lighting.
-4. Physics and collision.
-5. Scene editor and visual inspector.
-6. More advanced rendering and mobile profiling.
-
-See docs/ROADMAP.md for the exact implementation status.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for remaining work. Texture loading, external models, object picking, undo/redo, shadows, and a complete physically based renderer are future milestones.
