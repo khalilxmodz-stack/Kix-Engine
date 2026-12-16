@@ -5,7 +5,7 @@
         android:allowBackup="false"
         android:hasCode="false"
         android:label="Kix Engine"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/KixFullscreenTheme">
         <activity
             android:name="android.app.NativeActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
