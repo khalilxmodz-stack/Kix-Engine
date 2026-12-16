@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <limits>
+#include <sstream>
 
 namespace kix {
 namespace {
@@ -182,10 +183,10 @@ int GLES3Renderer::rightPanelWidth() const noexcept {
 bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
     if(!mesh.valid()||mesh.indices.size()>static_cast<std::size_t>(INT_MAX)) return false;
     std::vector<float> vertexData;
-    vertexData.reserve(mesh.vertices.size()*6U);
+    vertexData.reserve(mesh.vertices.size()*8U);
     for(const Vertex& vertex:mesh.vertices) {
         vertexData.insert(vertexData.end(),{vertex.position.x,vertex.position.y,vertex.position.z,
-                                             vertex.normal.x,vertex.normal.y,vertex.normal.z});
+                                             vertex.normal.x,vertex.normal.y,vertex.normal.z,vertex.u,vertex.v});
     }
     glGenVertexArrays(1,&target.vao);
     glBindVertexArray(target.vao);
@@ -198,10 +199,12 @@ bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,static_cast<GLsizeiptr>(mesh.indices.size()*sizeof(std::uint32_t)),
                  mesh.indices.data(),GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,6*static_cast<GLsizei>(sizeof(float)),nullptr);
+    const GLsizei stride=8*static_cast<GLsizei>(sizeof(float));
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,nullptr);
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*static_cast<GLsizei>(sizeof(float)),
-                          reinterpret_cast<void*>(3U*sizeof(float)));
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(3U*sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(6U*sizeof(float)));
     glBindVertexArray(0);
     target.indexCount=static_cast<int>(mesh.indices.size());
     return glGetError()==GL_NO_ERROR;
@@ -263,15 +266,15 @@ bool GLES3Renderer::createShadowMap(std::string* error) {
 }
 bool GLES3Renderer::initialize(std::string* error) {
     static const char* vertexSource=
-        "#version 300 es\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec3 aNormal;"
+        "#version 300 es\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec3 aNormal;layout(location=2) in vec2 aUV;"
         "uniform mat4 uMvp;uniform mat4 uModel;uniform mat4 uLightViewProjection;"
-        "out vec3 vWorldPosition;out vec3 vWorldNormal;out vec4 vLightPosition;"
-        "void main(){vec4 world=uModel*vec4(aPosition,1.0);vWorldPosition=world.xyz;"
+        "out vec3 vWorldPosition;out vec3 vWorldNormal;out vec4 vLightPosition;out vec2 vUV;"
+        "void main(){vec4 world=uModel*vec4(aPosition,1.0);vWorldPosition=world.xyz;vUV=aUV;"
         "vWorldNormal=normalize(mat3(transpose(inverse(uModel)))*aNormal);vLightPosition=uLightViewProjection*world;"
         "gl_Position=uMvp*vec4(aPosition,1.0);}\n";
     static const char* fragmentSource=
-        "#version 300 es\nprecision highp float;in vec3 vWorldPosition;in vec3 vWorldNormal;in vec4 vLightPosition;"
-        "uniform vec3 uColor;uniform vec3 uCameraPosition;uniform float uRoughness;uniform float uMetallic;"
+        "#version 300 es\nprecision highp float;in vec3 vWorldPosition;in vec3 vWorldNormal;in vec4 vLightPosition;in vec2 vUV;"
+        "uniform vec3 uColor;uniform vec3 uCameraPosition;uniform float uRoughness;uniform float uMetallic;uniform sampler2D uAlbedoTexture;uniform int uHasTexture;"
         "uniform sampler2D uShadowMap;uniform samplerCube uEnvironment;uniform int uShadowsEnabled;"
         "out vec4 outColor;const float PI=3.14159265359;"
         "vec3 fresnelSchlick(float c,vec3 f0){return f0+(1.0-f0)*pow(clamp(1.0-c,0.0,1.0),5.0);}"
@@ -282,12 +285,12 @@ bool GLES3Renderer::initialize(std::string* error) {
         "float bias=max(0.0018*(1.0-dot(N,L)),0.00045);vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float visible=0.0;"
         "for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){float closest=texture(uShadowMap,p.xy+vec2(float(x),float(y))*texel).r;visible+=(p.z-bias<=closest)?1.0:0.0;}return visible/9.0;}"
         "void main(){vec3 N=normalize(vWorldNormal),V=normalize(uCameraPosition-vWorldPosition),L=normalize(vec3(0.48,0.82,0.31)),H=normalize(V+L);"
-        "float r=clamp(uRoughness,0.045,1.0),m=clamp(uMetallic,0.0,1.0),nl=max(dot(N,L),0.0),nv=max(dot(N,V),0.001);"
-        "vec3 f0=mix(vec3(0.04),uColor,m),F=fresnelSchlick(max(dot(H,V),0.0),f0);"
+        "float r=clamp(uRoughness,0.045,1.0),m=clamp(uMetallic,0.0,1.0),nl=max(dot(N,L),0.0),nv=max(dot(N,V),0.001);vec3 albedo=uColor;if(uHasTexture!=0)albedo*=texture(uAlbedoTexture,vUV*4.0).rgb;"
+        "vec3 f0=mix(vec3(0.04),albedo,m),F=fresnelSchlick(max(dot(H,V),0.0),f0);"
         "float D=distributionGGX(N,H,r),G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
         "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001),kd=(1.0-F)*(1.0-m);"
-        "float visibility=shadowVisibility(N,L);vec3 direct=(kd*uColor/PI+spec)*vec3(3.0,2.85,2.6)*nl*mix(0.20,1.0,visibility);"
-        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*uColor*(1.0-m)*0.42;"
+        "float visibility=shadowVisibility(N,L);vec3 direct=(kd*albedo/PI+spec)*vec3(3.0,2.85,2.6)*nl*mix(0.20,1.0,visibility);"
+        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*albedo*(1.0-m)*0.42;"
         "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.78);"
         "vec3 color=direct+diffuseEnv+envSpec*mix(0.52,1.45,m);color=color/(color+vec3(1.0));"
         "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
@@ -303,6 +306,8 @@ bool GLES3Renderer::initialize(std::string* error) {
     shadowMapLocation_=glGetUniformLocation(program_,"uShadowMap");
     environmentMapLocation_=glGetUniformLocation(program_,"uEnvironment");
     shadowsEnabledLocation_=glGetUniformLocation(program_,"uShadowsEnabled");
+    albedoTextureLocation_=glGetUniformLocation(program_,"uAlbedoTexture");
+    hasTextureLocation_=glGetUniformLocation(program_,"uHasTexture");
 
     const std::array<Mesh,4> sourceMeshes={
         MeshFactory::cube(),MeshFactory::sphere(),MeshFactory::plane(),MeshFactory::cylinder()
