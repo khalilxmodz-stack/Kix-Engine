@@ -1,36 +1,59 @@
 # Kix Engine Roadmap
 
-Checked items are implemented in source and covered by desktop tests or Android build checks. Physical-device behavior is not marked verified without device testing.
+This roadmap distinguishes implemented 0.7 features from planned work. A feature is not called device-verified merely because the Android APK builds.
 
-## 0.6 — Mobile editor, rendering and runtime (current)
-- [x] C++17 scene core, Camera3D and procedural primitives.
-- [x] Left Assets/Scene dock, 3D viewport and right Inspector.
-- [x] Full scene save/restore for camera, object names, transforms, materials and animation settings.
-- [x] World-space X/Y/Z transform arrows with touch dragging constrained to the selected axis.
-- [x] Remove the visible editor grid while retaining a clean flat ground surface.
-- [x] Directional shadow map with percentage-closer filtering.
-- [x] Procedural six-face cubemap reflections with roughness-based mip selection.
-- [x] RUN/STOP gravity simulation with fixed substeps and ground collision.
-- [x] Slightly enlarged default primitives.
-- [x] Android immersive fullscreen with focus-regain handling.
+## 0.7.0 — Mobile authoring and key input
 
-## 0.7 — Authoring and rendering quality
-- [ ] Precise ray/mesh selection and multi-touch-safe editor navigation.
-- [ ] HDR environment import and prefiltered physically based IBL.
-- [ ] Cascaded shadows and adjustable quality settings.
-- [ ] Material textures, normal maps and image import.
-- [ ] Undo/redo, delete/duplicate and scrollable scene hierarchy.
-- [ ] OBJ/glTF import and model resource management.
+- [x] C++17 scene core, Camera3D and procedural cube, sphere, plane and cylinder meshes.
+- [x] Android NativeActivity application using OpenGL ES 3.0.
+- [x] Landscape editor with Assets/Scene dock, central viewport and right Inspector.
+- [x] Flat editor floor without the earlier visible grid.
+- [x] Larger starter primitives, larger new-primitive defaults and one-time scale migration for older saved scenes.
+- [x] World-space X/Y/Z transform handles with expanded touch hit testing and axis-constrained dragging.
+- [x] Inspector position, rotation, scale, roughness, metallic and RGB controls.
+- [x] Eight-swatch color picker and RGB fine adjustment.
+- [x] Per-object Active Collision toggle persisted in KixScript.
+- [x] Optional AABB object-to-object contacts when both objects enable Active Collision.
+- [x] RUN/STOP gravity simulation and floor contact.
+- [x] Sixteen draggable virtual input buttons with A–Z key assignment.
+- [x] Physical keyboard input for supported mapped keys.
+- [x] KixScript input block with key.map(KEY_NAME) conditions and selected-object coordinate updates.
+- [x] Persistence for scene, camera, transforms, materials, collision flags, input script and virtual-key layout.
+- [x] Fullscreen launch theme plus runtime immersive-sticky flags.
+- [x] GGX lighting, one directional shadow map and generated cubemap reflections.
+- [x] Linux/Windows core tests and Android ARM32/ARM64 packaging in CI.
 
-## 0.8 — Runtime systems
-- [ ] Rigid-body collision between objects, friction and restitution controls.
-- [ ] Shared fixed-step accumulator for physics and animation.
-- [ ] Input abstraction for touch, mouse and keyboard.
-- [ ] GPU profiling, device capability detection and rendering quality tiers.
+## 0.8 — Scene editing workflow
+
+- [ ] Accurate ray-based mesh picking and gizmo ray/plane intersection.
+- [ ] Scrollable scene hierarchy and object delete/duplicate.
+- [ ] Undo/redo and multi-selection.
+- [ ] More flexible color controls and user material presets.
+- [ ] Scene/project browser and asset management.
+- [ ] Model import (OBJ first, then glTF).
+
+## 0.9 — Runtime and physics
+
+- [ ] General collision shapes and rotated-object collision bounds.
+- [ ] Mass, friction, restitution and collision layers.
+- [ ] Stable fixed-step accumulator with tunable simulation settings.
+- [ ] More input events and script value types.
+- [ ] Script validation feedback and editor-side script editing.
+
+## 1.0 — Rendering and platform growth
+
+- [ ] User-imported textures and normal maps.
+- [ ] HDR environment import and prefiltered image-based lighting.
+- [ ] Cascaded shadow maps and graphics quality presets.
+- [ ] GPU timing/profiling and device capability detection.
 - [ ] Vulkan backend evaluation.
 
-## Technical boundaries
-- The current reflection implementation is a generated cubemap, not SSR or ray tracing.
-- Shadows use one directional depth map, not cascaded maps.
-- Gravity collides with the flat floor; object-to-object rigid-body collisions remain future work.
-- Desktop CI and APK packaging do not certify runtime behavior on every Android phone.
+## Known limitations in 0.7.0
+
+- Object selection is approximate screen-space center-radius picking, not mesh ray picking.
+- Gizmo dragging projects the selected world axis into screen space; it is not yet a full ray/plane constraint solver.
+- Active Collision is a lightweight AABB response. Both objects must enable it; rotated bounds and full rigid-body behavior are not implemented.
+- The KixScript input runtime is intentionally limited to simple variables, key conditions and selected-object position changes.
+- Reflections use a procedural cubemap, not SSR, HDRI or ray tracing.
+- Shadows use one directional depth map, not cascaded shadow maps.
+- Android immersive mode behavior and frame rate still require testing on physical devices with different firmware and GPUs.
