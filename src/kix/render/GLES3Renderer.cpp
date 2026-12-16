@@ -143,6 +143,22 @@ void addRect(std::vector<UiVertex>& out,float x,float y,float w,float h,
     const UiVertex br{right,bottom,r,g,b,a},bl{left,bottom,r,g,b,a};
     out.insert(out.end(),{tl,bl,br,tl,br,tr});
 }
+void addCircle(std::vector<UiVertex>& out,float cx,float cy,float radius,
+               float r,float g,float b,float a,int screenWidth,int screenHeight) {
+    constexpr int segments=28;
+    const auto vertex=[&](float x,float y) {
+        return UiVertex{2.0f*x/static_cast<float>(screenWidth)-1.0f,
+                        1.0f-2.0f*y/static_cast<float>(screenHeight),r,g,b,a};
+    };
+    const UiVertex center=vertex(cx,cy);
+    for(int i=0;i<segments;++i) {
+        const float a0=6.28318530718f*static_cast<float>(i)/segments;
+        const float a1=6.28318530718f*static_cast<float>(i+1)/segments;
+        out.push_back(center);
+        out.push_back(vertex(cx+std::cos(a0)*radius,cy+std::sin(a0)*radius));
+        out.push_back(vertex(cx+std::cos(a1)*radius,cy+std::sin(a1)*radius));
+    }
+}
 void addText(std::vector<UiVertex>& out,const std::string& value,float x,float y,
              float scale,float r,float g,float b,int screenWidth,int screenHeight) {
     float cursor=x;
@@ -520,7 +536,7 @@ int GLES3Renderer::keyMapButtonAt(const SceneDocument& scene,float x,float y) co
     for(std::size_t i=0;i<scene.keyMap.size();++i) {
         const float bx=static_cast<float>(leftPanelWidth())+scene.keyMap[i].x*viewWidth;
         const float by=static_cast<float>(viewportTop())+scene.keyMap[i].y*viewHeight;
-        if(x>=bx-8.0f&&x<=bx+52.0f&&y>=by-8.0f&&y<=by+47.0f)
+        if(x>=bx-8.0f&&x<=bx+66.0f&&y>=by-8.0f&&y<=by+60.0f)
             return static_cast<int>(i);
     }
     return -1;
@@ -539,10 +555,10 @@ void GLES3Renderer::moveKeyMapButton(SceneDocument& scene,int index,float screen
     if(index<0||index>=static_cast<int>(scene.keyMap.size())) return;
     const float viewWidth=static_cast<float>(std::max(1,width_-leftPanelWidth()-rightPanelWidth()));
     const float viewHeight=static_cast<float>(std::max(1,height_-viewportTop()));
-    const float x=screenX-static_cast<float>(leftPanelWidth())-22.0f;
-    const float y=screenY-static_cast<float>(viewportTop())-19.5f;
-    scene.keyMap[static_cast<std::size_t>(index)].x=std::clamp(x/viewWidth,0.0f,std::max(0.0f,(viewWidth-44.0f)/viewWidth));
-    scene.keyMap[static_cast<std::size_t>(index)].y=std::clamp(y/viewHeight,0.0f,std::max(0.0f,(viewHeight-39.0f)/viewHeight));
+    const float x=screenX-static_cast<float>(leftPanelWidth())-29.0f;
+    const float y=screenY-static_cast<float>(viewportTop())-26.0f;
+    scene.keyMap[static_cast<std::size_t>(index)].x=std::clamp(x/viewWidth,0.0f,std::max(0.0f,(viewWidth-58.0f)/viewWidth));
+    scene.keyMap[static_cast<std::size_t>(index)].y=std::clamp(y/viewHeight,0.0f,std::max(0.0f,(viewHeight-52.0f)/viewHeight));
 }
 
 int GLES3Renderer::pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept {
@@ -645,6 +661,7 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
 void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
                                  bool moveMode,bool running,bool keyMapMode,bool colorPaletteMode,
                                  int selectedKeyMapButton,const std::array<bool,16>& keyMapPressed,
+                                 float joystickX,float joystickY,bool joystickActive,
                                  bool draggingPrimitive,int primitiveType,float pointerX,float pointerY) {
     if(!uiProgram_||!uiVertexArray_) return;
     const SceneObjectSpec* selected=(selectedIndex>=0&&selectedIndex<static_cast<int>(scene.objects.size()))
@@ -785,7 +802,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
             const float by=static_cast<float>(viewportTop())+key.y*viewHeight;
             const bool active=static_cast<int>(i)==selectedKeyMapButton;
             const bool pressed=keyMapPressed[i];
-            addRect(v,bx,by,44.0f,39.0f,
+            addRect(v,bx,by,58.0f,52.0f,
                     pressed?0.20f:(active?0.18f:0.11f),
                     pressed?0.48f:(active?0.40f:0.16f),
                     pressed?0.35f:(active?0.30f:0.22f),0.88f,width_,height_);
@@ -793,10 +810,21 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
             if(label.rfind("KEY_",0)==0) label=label.substr(4);
             if(label=="SPACE") label="SPC";
             if(label.size()>5U) label.resize(5U);
-            addText(v,label,bx+5.0f,by+14.0f,0.88f,1,1,1,width_,height_);
+            addText(v,label,bx+8.0f,by+19.0f,1.05f,1,1,1,width_,height_);
         }
     }
 
+    if(running) {
+        const float joyX=static_cast<float>(leftPanelWidth())+78.0f;
+        const float joyY=static_cast<float>(height_)-105.0f;
+        addCircle(v,joyX,joyY,70.0f,0.055f,0.075f,0.095f,0.68f,width_,height_);
+        addCircle(v,joyX,joyY,61.0f,0.16f,0.21f,0.27f,0.58f,width_,height_);
+        const float knobX=joyX+std::clamp(joystickX,-1.0f,1.0f)*34.0f;
+        const float knobY=joyY+std::clamp(joystickY,-1.0f,1.0f)*34.0f;
+        addCircle(v,knobX,knobY,29.0f,joystickActive?0.22f:0.16f,
+                  joystickActive?0.52f:0.28f,joystickActive?0.86f:0.40f,0.92f,width_,height_);
+        addText(v,"LEFT",joyX-12.0f,joyY+82.0f,0.82f,0.85f,0.91f,0.98f,width_,height_);
+    }
     // Coordinates stay near selection; axis arrows are real world-space lines.
     if(selected) {
         const Vector3 pos=selected->position;float sx=0,sy=0;
