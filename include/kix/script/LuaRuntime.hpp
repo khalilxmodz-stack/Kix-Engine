@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 struct lua_State;
+struct lua_Debug;
 namespace kix {
 class LuaRuntime {
 public:
@@ -25,7 +26,7 @@ private:
     static int lSetSelectedTexture(lua_State* state);
     static int lIsKeyDown(lua_State* state);
     static int lLog(lua_State* state);
-    static void instructionLimit(lua_State* state,void* debug);
+    static void instructionLimit(lua_State* state,lua_Debug* debug);
     lua_State* state_{nullptr}; SceneDocument* activeScene_{nullptr}; int selectedIndex_{-1};
     std::array<std::string,16> keyNames_{}; std::array<bool,16> pressed_{};
 };
