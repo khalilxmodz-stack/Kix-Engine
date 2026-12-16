@@ -363,7 +363,8 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             }
         }
         const bool viewportTouch=x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop());
-        if(viewportTouch&&state->moveMode&&selectedObject(*state)) {
+        // Direct world-axis handles work even when MOVE mode is not toggled.
+        if(viewportTouch&&selectedObject(*state)) {
             state->draggingAxis=state->renderer.pickGizmoAxis(state->scene,state->selectedIndex,x,y);
             if(state->draggingAxis>=0) {
                 state->activeAxis=state->draggingAxis;
