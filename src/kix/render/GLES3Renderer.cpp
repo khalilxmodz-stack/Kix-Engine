@@ -385,16 +385,30 @@ bool GLES3Renderer::initialize(std::string* error) {
 
     if(!createEnvironmentMap(error)) { shutdown(); return false; }
     static const char* skyboxVS =
-        "#version 300 es\\nlayout(location=0) in vec3 aPosition;uniform mat4 uViewProjection;out vec3 vDirection;"
-        "void main(){vDirection=aPosition;vec4 p=uViewProjection*vec4(aPosition,1.0);gl_Position=p.xyww;}\\n";
+        "#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uViewProjection;out vec3 vDirection;"
+        "void main(){vDirection=aPosition;vec4 p=uViewProjection*vec4(aPosition,1.0);gl_Position=p.xyww;}\n";
     static const char* skyboxFS =
-        "#version 300 es\\nprecision highp float;in vec3 vDirection;uniform samplerCube uEnvironment;out vec4 outColor;"
-        "void main(){outColor=vec4(texture(uEnvironment,normalize(vDirection)).rgb,1.0);}\\n";
+        "#version 300 es\nprecision highp float;in vec3 vDirection;uniform samplerCube uEnvironment;out vec4 outColor;"
+        "void main(){outColor=vec4(texture(uEnvironment,normalize(vDirection)).rgb,1.0);}\n";
+    // The skybox is a visual enhancement, not a prerequisite for rendering the editor.
+    // Keep the scene renderer usable on devices where this optional shader fails.
     skyboxProgram_=linkProgram(skyboxVS,skyboxFS,error);
-    if(!skyboxProgram_) { shutdown(); return false; }
-    skyboxViewProjectionLocation_=glGetUniformLocation(skyboxProgram_,"uViewProjection");
-    skyboxEnvironmentLocation_=glGetUniformLocation(skyboxProgram_,"uEnvironment");
-    if(!createShadowMap(error)) { shutdown(); return false; }
+    if(skyboxProgram_) {
+        skyboxViewProjectionLocation_=glGetUniformLocation(skyboxProgram_,"uViewProjection");
+        skyboxEnvironmentLocation_=glGetUniformLocation(skyboxProgram_,"uEnvironment");
+    } else if(error) {
+        error->clear();
+    }
+
+    // Shadows are optional too: an unsupported depth framebuffer must not blank the editor.
+    if(!createShadowMap(error)) {
+        if(shadowFramebuffer_) glDeleteFramebuffers(1,&shadowFramebuffer_);
+        if(shadowTexture_) glDeleteTextures(1,&shadowTexture_);
+        if(shadowProgram_) glDeleteProgram(shadowProgram_);
+        shadowFramebuffer_=shadowTexture_=shadowProgram_=0;
+        shadowsReady_=false;
+        if(error) error->clear();
+    }
     static const char* uiVertex=
         "#version 300 es\n"
         "layout(location=0) in vec2 aPosition;layout(location=1) in vec4 aColor;"
@@ -440,8 +454,15 @@ bool GLES3Renderer::initialize(std::string* error) {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
+    const GLenum initializationError=glGetError();
+    if(initializationError!=GL_NO_ERROR) {
+        if(error) *error="OpenGL ES renderer initialization failed with error "+
+                         std::to_string(static_cast<unsigned int>(initializationError));
+        shutdown();
+        return false;
+    }
     if(error) error->clear();
-    return glGetError()==GL_NO_ERROR;
+    return true;
 }
 
 void GLES3Renderer::resize(int width,int height) {

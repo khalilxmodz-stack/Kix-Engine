@@ -1,5 +1,11 @@
 # Kix Engine
-**Kix Engine 0.8.0** is a mobile-first 3D scene editor and game runtime built with C++17, OpenGL ES 3.0 and embedded **Lua 5.5.1**. Android NativeActivity packages ARM64 and ARM32.
+**Kix Engine 0.8.1** is a mobile-first 3D scene editor and game runtime built with C++17, OpenGL ES 3.0 and embedded **Lua 5.5.1**. Android NativeActivity packages ARM64 and ARM32.
+
+## 0.8.1 — Black-screen hotfix
+
+- Fixed malformed escaped line endings in the GLSL skybox shaders that prevented OpenGL ES from compiling the skybox and stopped renderer startup.
+- Skybox and shadow-map setup now fail independently: the editor can still render the scene when either optional pass is unavailable.
+- Renderer startup now reports the final OpenGL ES error instead of failing silently.
 
 ## 0.8.0 — Lua Creator
 

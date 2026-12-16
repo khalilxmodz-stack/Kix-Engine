@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(KixEngine VERSION 0.8.0 LANGUAGES C CXX)
+project(KixEngine VERSION 0.8.1 LANGUAGES C CXX)
 option(KIX_BUILD_TESTS "Build Kix Engine tests" ON)
 option(KIX_BUILD_EXAMPLES "Build Kix Engine examples" ON)
 option(KIX_BUILD_ANDROID_APP "Build Android NativeActivity and GLES3 renderer" OFF)
