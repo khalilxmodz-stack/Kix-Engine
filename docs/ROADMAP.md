@@ -2,35 +2,39 @@
 
 Checked items are implemented in source and covered by desktop tests or the Android build.
 
-## 0.3 — Mobile 3D scene editor (current)
-- [x] C++17 runtime core and scene graph.
-- [x] Camera3D view matrix, orbit, pan, and zoom.
-- [x] Procedural cube, UV sphere, plane, and cylinder mesh generation.
-- [x] Mesh vertex/index data and per-vertex normals.
-- [x] Material base color, roughness, and metallic parameters.
-- [x] GLES 3.0 mesh buffers, normal lighting, and material shading.
-- [x] KixScript shape declarations, camera settings, and per-second movement/rotation.
-- [x] Android touch camera orbit and pinch zoom.
-- [x] Mobile toolbar for adding/selecting/moving objects.
-- [x] Save/load KixScript scenes in Android app-private storage.
-- [x] Linux and Windows core tests and Android ARM32/ARM64 APK build.
+## 0.4 — Mobile Inspector and reflective materials (current)
+- [x] C++17 runtime core, scene graph, and Camera3D.
+- [x] Procedural Cube, Sphere, Plane, and Cylinder meshes with normals.
+- [x] Mesh GPU buffers and material base color/roughness/metallic properties.
+- [x] Android Inspector showing current object values.
+- [x] Independent Position, Rotation, and Scale controls for X/Y/Z.
+- [x] Independent red, green, and blue material color controls.
+- [x] Roughness and metallic material controls.
+- [x] Axis-constrained MOVE tool for X/Y/Z.
+- [x] GGX microfacet specular response and Schlick Fresnel.
+- [x] Directional lighting, hemisphere ambient contribution, tone mapping, and gamma correction.
+- [x] Procedural sky/ground environment reflection approximation.
+- [x] Scene save/load and README/license documentation.
+- [ ] Physical-device interaction and performance verification.
 
-## 0.4 — Assets and interaction
-- [ ] External mesh import (OBJ/glTF).
+## 0.5 — Real environment and shadows
+- [ ] HDR environment maps and prefiltered cubemap IBL.
+- [ ] Real-time screen-space reflections (SSR) or a suitable mobile reflection technique.
+- [ ] Directional shadow maps with PCF filtering.
 - [ ] Texture resources and image loading.
-- [ ] Picking objects by tapping their rendered surface.
-- [ ] Undo/redo and numeric transform inspector.
-- [ ] Keyboard/mouse input abstraction.
+- [ ] Per-object picking by touching rendered surfaces.
+- [ ] Undo/redo and editable numeric text fields.
+- [ ] External OBJ/glTF mesh loading.
+
+## 0.6 — Runtime systems
+- [ ] Keyboard/mouse/touch input abstraction.
 - [ ] Collision primitives and physics.
 - [ ] Fixed-timestep simulation and physics regression tests.
-
-## 0.5 — Advanced rendering
-- [ ] Shadow maps and cascaded shadows.
-- [ ] Image-based lighting and complete PBR pipeline.
-- [ ] Vulkan backend evaluation.
 - [ ] GPU profiling and device-specific performance budgets.
+- [ ] Vulkan backend evaluation.
 
 ## Rules
 - Keep platform-specific APIs outside the portable core.
 - Keep KixScript deliberately readable and beginner-friendly.
+- Do not describe procedural environment reflections as ray tracing, SSR, or a captured HDR cubemap.
 - Do not mark device-only behavior as physically tested unless it was run on a device.

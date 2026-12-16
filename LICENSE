@@ -1,0 +1,103 @@
+KIX ENGINE PROPRIETARY SOFTWARE LICENSE
+Version 1.0 — 16 December 2026
+
+Copyright (c) 2026 khalilxmodz-stack.
+All rights reserved.
+
+IMPORTANT: THIS IS A PROPRIETARY, ALL-RIGHTS-RESERVED LICENSE NOTICE.
+IT IS NOT AN OPEN-SOURCE LICENSE.
+
+1. DEFINITIONS
+
+"Software" means the Kix Engine source code, binaries, documentation, scripts,
+assets, examples, and other materials in this repository that are owned by the
+Copyright Holder.
+
+"Copyright Holder" means khalilxmodz-stack, solely to the extent that this
+account/person owns or is authorized to license the relevant material.
+
+2. OWNERSHIP
+
+The Software remains the property of its respective copyright holder(s).
+No ownership is transferred to a user by accessing, viewing, downloading, or
+receiving a copy of the Software.
+
+Third-party materials, if any, remain subject to their own licenses and are not
+relicensed by this notice.
+
+3. LIMITED ACCESS
+
+Except for rights granted directly by GitHub under its Terms of Service, rights
+that cannot legally be restricted, and permissions expressly granted in a
+separate written agreement signed by the Copyright Holder, no license or other
+permission is granted to use the Software.
+
+Viewing the public repository through GitHub is not a grant of permission to
+publish, deploy, distribute, or commercially exploit modified versions.
+
+4. RESTRICTIONS
+
+Without prior written permission from the Copyright Holder, you may not, to the
+extent prohibited by applicable law:
+
+a. copy, reproduce, or distribute the Software or substantial portions of it
+   outside the rights granted by the hosting platform;
+b. modify, adapt, translate, arrange, or create derivative works based on the
+   Software;
+c. publish, upload, mirror, re-host, or redistribute modified or unmodified
+   copies of the Software;
+d. sell, sublicense, rent, lease, or commercially exploit the Software or a
+   derivative work;
+e. remove or alter copyright, authorship, or proprietary notices; or
+f. represent the Software or a derivative work as your own.
+
+5. REQUESTING PERMISSION
+
+Requests for additional rights must be made to the Copyright Holder through an
+official contact channel associated with the repository. Permission is valid
+only when granted in writing by the Copyright Holder or an authorized
+representative. Silence is not consent.
+
+6. UNAUTHORIZED USE AND RESERVED REMEDIES
+
+Any use outside the permissions described above may infringe rights held by
+the Copyright Holder or another relevant rights owner. The Copyright Holder
+reserves the right to request removal of infringing material and to pursue
+any remedies available under applicable law, including civil remedies where
+available.
+
+This clause does not mean that every edit, independent implementation, fork,
+or use automatically creates liability. A claim must have a valid legal basis,
+and its outcome depends on the applicable law, the evidence, ownership, and
+the particular facts. Nothing in this license guarantees that a legal action
+will succeed.
+
+7. PUBLIC GITHUB REPOSITORIES
+
+This license does not override GitHub's Terms of Service. Under the terms
+applicable to public repositories, GitHub grants its users certain rights to
+view and fork public repositories through the GitHub Service. Those platform
+rights are granted by GitHub, not by this license, and this notice cannot
+withdraw them.
+
+For stronger access control, the repository owner should make the repository
+private. Changing visibility does not automatically delete forks or local
+copies already created by others.
+
+8. NO WARRANTY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
+"AS IS", WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+AND NON-INFRINGEMENT. THE COPYRIGHT HOLDER IS NOT LIABLE FOR CLAIMS OR
+DAMAGES ARISING FROM USE OF THE SOFTWARE, EXCEPT WHERE SUCH EXCLUSION IS
+PROHIBITED BY LAW.
+
+9. GOVERNING LAW AND SEVERABILITY
+
+This notice is subject to applicable mandatory laws. If any provision is held
+unenforceable, the remaining provisions continue to apply to the extent
+permitted by law. No provision is intended to remove rights that cannot
+lawfully be waived.
+
+END OF LICENSE

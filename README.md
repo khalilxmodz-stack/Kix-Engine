@@ -1,99 +1,113 @@
 # Kix Engine
 
-Kix Engine is an open-source native 3D engine written in **C++17**. It currently uses **OpenGL ES 3.0** on Android and a deliberately simple scene language named **KixScript**.
+Kix Engine is a **source-available, proprietary 3D engine** written in C++17. It targets Android with OpenGL ES 3.0 and uses a small scene language named KixScript. The repository is public for project visibility, but it is **not an open-source project under an OSI-approved license**.
 
-> **Current status: 0.3.0 — primitive meshes, a movable camera, materials, animation commands, and a basic touch scene editor.** This is an early engine/editor milestone, not a finished general-purpose engine.
+> **Current status: 0.4.0 — mobile Inspector, independent axis editing, material controls, GGX lighting, and procedural environment reflections.** This remains an actively developed engine, not a finished production-ready editor.
 
-## What is implemented
+## 0.4 highlights
 
-- Portable C++17 core with Vector3, Quaternion, Matrix4, Transform, Node, Scene, and Camera3D.
-- Procedural **Cube, Sphere, Plane, and Cylinder** meshes with indexed triangles and normals.
-- Mesh vertex/index data and basic Material properties: base color, roughness, and metallic.
-- OpenGL ES 3.0 shader, GPU mesh buffers, depth testing, camera projection, normal-based directional lighting, and basic material shading.
-- KixScript support for object shapes, transforms, materials, camera position/target, movement, and rotation over time.
-- Android NativeActivity editor toolbar to add shapes, cycle the selected object, switch to move mode, and save.
-- Touch camera controls: drag to orbit, pinch to zoom; in Move mode drag the selected object on the X/Y plane.
-- Scene files are saved as `main.kix` in the app-private directory and loaded on the next launch.
-- Android APK build for ARM64 (`arm64-v8a`) and ARM32 (`armeabi-v7a`), plus Linux and Windows core builds/tests.
+### Scene Inspector
 
-## KixScript — a very small scene language
+The Android landscape editor now includes a real-time Inspector for the selected object:
 
-KixScript is intentionally smaller than Python. It is a beginner-friendly way to describe a 3D scene, not a full general-purpose programming language.
+- Position: X-/X+/Y-/Y+/Z-/Z+ controls.
+- Rotation: independent X/Y/Z controls in degrees.
+- Scale: independent X/Y/Z controls.
+- Material: roughness and metallic controls.
+- Base color: independent red, green, and blue adjustments.
+- Current values are displayed in the Inspector while editing.
+
+The Move tool also has X, Y, and Z axis selection. With Move enabled, dragging in the viewport changes only the active axis. This is useful for precise placement on a phone.
+
+### Rendering and material model
+
+- C++17 scene core, Camera3D, transforms, and procedural Cube/Sphere/Plane/Cylinder meshes.
+- OpenGL ES 3.0 indexed mesh rendering and per-vertex normals.
+- GGX microfacet specular response, Schlick Fresnel, and roughness/metallic controls.
+- Directional key light, hemisphere-style ambient contribution, tone mapping, and gamma correction.
+- Procedural sky/ground environment reflection approximation that responds to view direction, Fresnel, metallic, and roughness.
+- Depth testing and perspective camera projection.
+
+**Rendering limitation:** the current environment reflection is generated analytically in the shader. It is not yet a captured cubemap, screen-space reflection (SSR), ray tracing, or full image-based lighting (IBL). Shadow maps and texture-based materials are also future work.
+
+## Mobile editor controls
+
+The toolbar actions are:
+
+| Button | Action |
+|---|---|
+| CUBE / SPHERE / PLANE / CYL | Add a primitive and select it |
+| NEXT | Select the next object |
+| MOVE | Enable/disable axis-constrained dragging |
+| EDIT | Show/hide the Inspector |
+| SAVE | Save the scene to app-private `main.kix` |
+
+When the Inspector is open, use the X/Y/Z selector at its top-right to choose the active move axis. Use the property buttons to change exact values in small steps. In the viewport, one-finger drag orbits the camera (unless Move is active); two-finger pinch zooms.
+
+Scenes are loaded from app-private `main.kix` at startup and saved when SAVE is pressed, when the app pauses, and when it exits.
+
+## KixScript
+
+KixScript is intentionally smaller than Python. It is a readable scene-description language, not a general-purpose programming language.
 
 ```text
-scene "My First World"
+scene "Reflection Test"
 camera_position 0 3 9
 camera_target 0 0 0
 
-plane "Ground"
-position 0 -1 0
+plane "Floor"
+position 0 -1.3 0
 scale 5 1 5
-color 0.25 0.45 0.30
-material 0.9 0.0
+color 0.20 0.24 0.32
+material 0.82 0.0
 end
 
-sphere "Moving Ball"
+sphere "Metal Ball"
 position 0 0 0
-scale 1 1 1
-color 0.2 0.7 1.0
-material 0.25 0.2
-move 0 0.5 0
-rotate_speed 0 90 0
+color 0.78 0.82 0.90
+material 0.12 0.92
 end
 
-cylinder "Pillar"
+cube "Animated Cube"
 position 2 0 0
-color 1 0.5 0.2
+color 0.2 0.65 1.0
+material 0.32 0.12
+move 0 0.25 0
+rotate_speed 0 35 0
 end
 ```
 
-### Supported commands
+Supported object commands:
 
 | Command | Meaning |
 |---|---|
 | `scene "Name"` | Start a scene |
 | `camera_position X Y Z` | Set camera position |
-| `camera_target X Y Z` | Set the camera look-at target |
-| `cube "Name"` | Create a cube |
-| `sphere "Name"` | Create a sphere |
-| `plane "Name"` | Create a plane |
-| `cylinder "Name"` | Create a cylinder |
+| `camera_target X Y Z` | Set camera target |
+| `cube/sphere/plane/cylinder "Name"` | Create a primitive |
 | `position X Y Z` | Set object position |
-| `rotation X Y Z` | Set initial rotation in degrees |
+| `rotation X Y Z` | Set rotation in degrees |
 | `scale X Y Z` | Set object scale |
-| `color R G B` | Set base color; values are 0..1 |
-| `material ROUGHNESS METALLIC` | Set basic material values; both are 0..1 |
-| `move X Y Z` | Move continuously in units per second |
-| `rotate_speed X Y Z` | Rotate continuously in degrees per second |
-| `spin true/false` | Legacy cube spin command |
+| `color R G B` | Set base color, 0..1 |
+| `material ROUGHNESS METALLIC` | Set material, each 0..1 |
+| `move X Y Z` | Continuous movement in units/second |
+| `rotate_speed X Y Z` | Continuous rotation in degrees/second |
+| `spin true/false` | Legacy automatic Y spin |
 | `end` | Finish the current object |
 | `# comment` | Add a comment |
 
-All four primitive shapes support transforms, color, material, and animation commands. A malformed script reports its line number and does not replace the previous parsed scene.
+## Build on Android
 
-## Mobile editor controls
-
-The editor is designed for landscape phones. The toolbar actions are:
-
-- **CUBE / SPHERE / PLANE / CYL** — create a new primitive.
-- **NEXT** — select the next object in the scene.
-- **MOVE** — toggle object movement mode. Drag in the viewport to move the selected object on X/Y.
-- **SAVE** — write the current scene to app-private `main.kix`.
-
-In normal mode, one-finger drag orbits the camera and two-finger pinch zooms. The saved scene loads automatically at the next start. The current editor uses a simple selection cycle; tap-to-pick, undo/redo, and a numeric inspector are not implemented yet.
-
-## Build and run on Android
-
-Requirements: Android SDK, Android NDK 27.2.12479018, CMake 3.22.1, JDK 17, and Gradle 8.9.
+Requirements: Android SDK, NDK 27.2.12479018, CMake 3.22.1, JDK 17, and Gradle 8.9.
 
 ```sh
 gradle --no-daemon :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+The APK is generated at `app/build/outputs/apk/debug/app-debug.apk` for ARM64 (`arm64-v8a`) and ARM32 (`armeabi-v7a`).
 
-## Build and test the desktop core
+## Build and test the portable core
 
 Requirements: CMake 3.16+ and a C++17 compiler.
 
@@ -104,10 +118,16 @@ ctest --test-dir build --output-on-failure
 ./build/kix_basic_scene
 ```
 
-Desktop tests cover camera math, primitive mesh generation, KixScript parsing/serialization, and the existing scene graph. The GLES renderer and touch editor are built as part of the Android target.
+GitHub Actions builds and tests Linux and Windows, and builds the Android debug APK for both ARM ABIs.
 
-## GitHub Actions
+## License and permissions
 
-Every push to `main` builds and tests Linux and Windows, then builds the Android debug APK with both ARM ABIs. The APK is published as a workflow artifact.
+Kix Engine is distributed under the custom **Kix Proprietary License (All Rights Reserved)** in [LICENSE](LICENSE), not MIT, Apache-2.0, or another open-source license.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for remaining work. Texture loading, external models, object picking, undo/redo, shadows, and a complete physically based renderer are future milestones.
+The license does not grant permission to adapt, modify, redistribute, re-host, sublicense, or commercially exploit the source outside rights that may be granted directly by the hosting platform or required by applicable law. Written permission from the copyright holder is required for additional uses.
+
+**Important GitHub limitation:** because this repository is currently public, GitHub's Terms of Service grant GitHub users certain rights to view and fork public repositories through GitHub. A custom LICENSE cannot cancel that platform grant. If the goal is to prevent future public forks and access, change the repository visibility to **Private** in GitHub Settings. Existing forks and copies already made by other users may remain. See [GitHub Terms of Service, Section 5](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#5-license-grant-to-other-users) and [GitHub's licensing documentation](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository).
+
+The license is a project notice/template, not a guarantee that every dispute can be won. Enforceability and available remedies depend on ownership, evidence, the facts, and applicable law. Have a qualified intellectual-property lawyer review it before relying on it or pursuing a claim.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for planned features.

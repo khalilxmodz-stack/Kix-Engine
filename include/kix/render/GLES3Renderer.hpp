@@ -16,9 +16,11 @@ public:
     bool initialize(std::string* error=nullptr);
     void resize(int width,int height);
     void draw(const SceneDocument& scene,float elapsedSeconds);
-    void drawEditorUI(int selectedIndex,bool moveMode,const std::string& selectedName);
-    int editorButtonAt(float x,float y) const noexcept;
+    void drawEditorUI(const SceneObjectSpec* selected,int selectedIndex,bool moveMode,
+                      bool inspectorVisible,int activeAxis);
+    int editorActionAt(float x,float y,bool inspectorVisible) const noexcept;
     int toolbarHeight() const noexcept { return 68; }
+    int inspectorPanelTop() const noexcept;
     void shutdown() noexcept;
 
 private:
@@ -31,7 +33,6 @@ private:
     std::array<GpuMesh,4> meshes_{};
     int mvpLocation_{-1},modelLocation_{-1},colorLocation_{-1};
     int roughnessLocation_{-1},metallicLocation_{-1},cameraLocation_{-1};
-    int uiResolutionLocation_{-1};
     Matrix4 projection_{Matrix4::identity()};
     int width_{1},height_{1};
 };
