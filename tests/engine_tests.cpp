@@ -102,7 +102,7 @@ void testLegacyImport() {
     CHECK(near(scene.objects[0].position.y,2.0f));
     CHECK(scene.objects[0].collisionEnabled);
     CHECK(near(scene.camera.position().y,4.0f));
-    CHECK(!kix::LegacySceneImporter::import07Scene("scene Bad\ncube X\nend\n",scene,&error));
+    CHECK(!kix::LegacySceneImporter::import07Scene("scene Bad\ncube X\nposition 1 2\nend\n",scene,&error));
 }
 void testLuaRuntime() {
     const std::string sceneSource=R"lua(
