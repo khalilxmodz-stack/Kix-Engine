@@ -1,7 +1,9 @@
 #include "kix/script/LuaRuntime.hpp"
+extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
 #include <lualib.h>
+}
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
