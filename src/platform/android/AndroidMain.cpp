@@ -34,6 +34,7 @@ struct AppState {
     kix::GLES3Renderer renderer;
     kix::SceneDocument scene;
     bool rendererReady{false};
+    bool firstFrameLogged{false};
     bool moveMode{false};
     bool running{false};
     bool keyMapMode{false};
@@ -566,7 +567,8 @@ void handleCommand(android_app* app,int32_t command) {
             state->renderer.resize(width,height);
         }
     } else if(command==APP_CMD_GAINED_FOCUS) {
-        applyImmersiveMode(app);
+        if(state->display==EGL_NO_DISPLAY&&app->window) initializeGraphics(app,*state);
+        else applyImmersiveMode(app);
     } else if(command==APP_CMD_SAVE_STATE||command==APP_CMD_PAUSE) {
         if(!state->savePath.empty()) saveScene(*state);
     }
@@ -636,6 +638,8 @@ void android_main(android_app* app) {
         }
         if(app->destroyRequested) break;
         if(state.rendererReady&&state.display!=EGL_NO_DISPLAY) {
+            timespec frameStarted{};
+            clock_gettime(CLOCK_MONOTONIC,&frameStarted);
             const float now=elapsed(state.start);
             const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
             state.lastFrameTime=now;
@@ -644,12 +648,17 @@ void android_main(android_app* app) {
             for(std::size_t i=0;i<mappedKeys.size();++i)
                 mappedKeys[i]=state.virtualButtonDown[i]||state.hardwareButtonDown[i];
             if(state.running) kix::KixScript::runInputScript(state.scene,state.selectedIndex,mappedKeys,state.scriptVariables);
+            if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
             state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
                                          state.running,state.keyMapMode,state.colorPaletteMode,
                                          state.selectedKeyMapButton,mappedKeys,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
+            if(!state.firstFrameLogged) {
+                KIX_LOGI("KIX_FIRST_FRAME_RENDERED");
+                state.firstFrameLogged=true;
+            }
             if(!eglSwapBuffers(state.display,state.surface)) {
                 const EGLint swapError=eglGetError();
                 KIX_LOGE("EGL_SWAP_FAILED: 0x%x",swapError);
@@ -658,9 +667,18 @@ void android_main(android_app* app) {
                     releaseGraphics(state);
                 }
             }
-            // Avoid an uncapped native render loop on mobile GPUs.
-            const timespec framePause{0,4000000};
-            nanosleep(&framePause,nullptr);
+            // Cap the editor at 60 FPS on devices whose EGL swap is not VSYNC-paced.
+            timespec frameFinished{};
+            clock_gettime(CLOCK_MONOTONIC,&frameFinished);
+            long long elapsedNs=(static_cast<long long>(frameFinished.tv_sec)-frameStarted.tv_sec)*1000000000LL+
+                                static_cast<long long>(frameFinished.tv_nsec)-frameStarted.tv_nsec;
+            constexpr long long targetFrameNs=16666667LL;
+            if(elapsedNs<targetFrameNs) {
+                const long long remaining=targetFrameNs-elapsedNs;
+                const timespec framePause{static_cast<time_t>(remaining/1000000000LL),
+                                          static_cast<long>(remaining%1000000000LL)};
+                nanosleep(&framePause,nullptr);
+            }
         }
     }
     if(!state.savePath.empty()) saveScene(state);
