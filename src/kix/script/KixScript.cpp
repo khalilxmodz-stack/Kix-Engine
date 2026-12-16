@@ -170,7 +170,7 @@ bool KixScript::parse(const std::string& source,SceneDocument& output,std::strin
 std::string KixScript::serialize(const SceneDocument& scene) {
     std::ostringstream out;
     out<<std::fixed<<std::setprecision(4);
-    out<<"# KixScript scene saved by Kix Mobile Editor\n";
+    out<<"# KixScript 0.7 scene saved by Kix Mobile Editor\n";
     out<<"scene "<<quote(scene.name)<<"\n";
     writeVector(out,"camera_position",scene.camera.position());
     writeVector(out,"camera_target",scene.camera.target());
