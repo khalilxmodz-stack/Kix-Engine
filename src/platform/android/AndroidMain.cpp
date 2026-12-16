@@ -94,7 +94,7 @@ float elapsed(const timespec& start){
 }
 
 void android_main(android_app* app){
-    app_dummy();AppState state;
+    AppState state;
     const std::string source=readAsset(app->activity->assetManager,"main.kix");
     std::string error;
     if(!kix::KixScript::parse(source,state.scene,&error)){
@@ -106,8 +106,8 @@ void android_main(android_app* app){
     app->userData=&state;app->onAppCmd=handleCommand;
     while(!app->destroyRequested){
         int events=0;android_poll_source* sourceEvent=nullptr;
-        while(ALooper_pollAll(state.display==EGL_NO_DISPLAY?-1:0,nullptr,&events,
-                              reinterpret_cast<void**>(&sourceEvent))>=0){
+        while(ALooper_pollOnce(state.display==EGL_NO_DISPLAY?-1:0,nullptr,&events,
+                               reinterpret_cast<void**>(&sourceEvent))>=0){
             if(sourceEvent)sourceEvent->process(app,sourceEvent);
             if(app->destroyRequested)break;
         }
