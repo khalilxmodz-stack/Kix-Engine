@@ -246,6 +246,51 @@ bool GLES3Renderer::createEnvironmentMap(std::string* error) {
     if(!environmentCube_||glGetError()!=GL_NO_ERROR){if(error)*error="Could not create environment cubemap";return false;}
     return true;
 }
+bool GLES3Renderer::loadTexturePPM(const std::string& name,const std::string& source,std::string* error) {
+    if(name.empty()||source.empty()||source.size()>4U*1024U*1024U) {
+        if(error)*error="Invalid texture source";return false;
+    }
+    std::istringstream input(source);
+    auto token=[&]() {
+        std::string value;
+        while(input>>value) {
+            if(!value.empty()&&value[0]=='#') { std::string comment;std::getline(input,comment);continue; }
+            return value;
+        }
+        return std::string{};
+    };
+    if(token()!="P3") { if(error)*error="Texture must be ASCII PPM (P3)";return false; }
+    int w=0,h=0,maxv=0;
+    try { w=std::stoi(token());h=std::stoi(token());maxv=std::stoi(token()); }
+    catch(...) { if(error)*error="Invalid PPM header";return false; }
+    if(w<1||h<1||w>2048||h>2048||maxv<1||maxv>255) { if(error)*error="Unsupported PPM dimensions";return false; }
+    const std::size_t count=static_cast<std::size_t>(w)*static_cast<std::size_t>(h);
+    if(count>4U*1024U*1024U) { if(error)*error="Texture is too large";return false; }
+    std::vector<std::uint8_t> rgb(count*3U);
+    try {
+        for(auto& channel:rgb) {
+            const int value=std::stoi(token());
+            if(value<0||value>maxv) throw std::out_of_range("ppm pixel");
+            channel=static_cast<std::uint8_t>(value*255/maxv);
+        }
+    } catch(...) { if(error)*error="Incomplete PPM pixels";return false; }
+    GLuint texture=0;glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGB8,w,h,0,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    const GLenum err=glGetError();glBindTexture(GL_TEXTURE_2D,0);
+    if(!texture||err!=GL_NO_ERROR) { if(texture)glDeleteTextures(1,&texture);if(error)*error="OpenGL texture upload failed";return false; }
+    const auto old=textures_.find(name);
+    if(old!=textures_.end())glDeleteTextures(1,&old->second);
+    textures_[name]=texture;
+    if(error)error->clear();
+    return true;
+}
+
 bool GLES3Renderer::createShadowMap(std::string* error) {
     static const char* vs="#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uModel;uniform mat4 uLightViewProjection;void main(){gl_Position=uLightViewProjection*uModel*vec4(aPosition,1.0);}\n";
     static const char* fs="#version 300 es\nprecision highp float;void main(){}\n";
@@ -308,6 +353,8 @@ bool GLES3Renderer::initialize(std::string* error) {
     shadowsEnabledLocation_=glGetUniformLocation(program_,"uShadowsEnabled");
     albedoTextureLocation_=glGetUniformLocation(program_,"uAlbedoTexture");
     hasTextureLocation_=glGetUniformLocation(program_,"uHasTexture");
+    albedoTextureLocation_=glGetUniformLocation(program_,"uAlbedoTexture");
+    hasTextureLocation_=glGetUniformLocation(program_,"uHasTexture");
 
     const std::array<Mesh,4> sourceMeshes={
         MeshFactory::cube(),MeshFactory::sphere(),MeshFactory::plane(),MeshFactory::cylinder()
@@ -320,6 +367,16 @@ bool GLES3Renderer::initialize(std::string* error) {
     }
 
     if(!createEnvironmentMap(error)) { shutdown(); return false; }
+    static const char* skyboxVS =
+        "#version 300 es\\nlayout(location=0) in vec3 aPosition;uniform mat4 uViewProjection;out vec3 vDirection;"
+        "void main(){vDirection=aPosition;vec4 p=uViewProjection*vec4(aPosition,1.0);gl_Position=p.xyww;}\\n";
+    static const char* skyboxFS =
+        "#version 300 es\\nprecision highp float;in vec3 vDirection;uniform samplerCube uEnvironment;out vec4 outColor;"
+        "void main(){outColor=vec4(texture(uEnvironment,normalize(vDirection)).rgb,1.0);}\\n";
+    skyboxProgram_=linkProgram(skyboxVS,skyboxFS,error);
+    if(!skyboxProgram_) { shutdown(); return false; }
+    skyboxViewProjectionLocation_=glGetUniformLocation(skyboxProgram_,"uViewProjection");
+    skyboxEnvironmentLocation_=glGetUniformLocation(skyboxProgram_,"uEnvironment");
     if(!createShadowMap(error)) { shutdown(); return false; }
     static const char* uiVertex=
         "#version 300 es\n"
@@ -387,10 +444,25 @@ void GLES3Renderer::drawGround(const SceneDocument& scene) {
     glUniform3f(cameraLocation_,scene.camera.position().x,scene.camera.position().y,scene.camera.position().z);
     glUniform3f(colorLocation_,0.56f,0.62f,0.67f);glUniform1f(roughnessLocation_,0.28f);glUniform1f(metallicLocation_,0.18f);
     glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
+    glUniform1i(hasTextureLocation_,0);glUniform1i(albedoTextureLocation_,2);
+    glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,0);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,shadowTexture_);glUniform1i(shadowMapLocation_,0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);glUniform1i(environmentMapLocation_,1);
     glBindVertexArray(meshes_[2].vao);glDrawElements(GL_TRIANGLES,meshes_[2].indexCount,GL_UNSIGNED_INT,nullptr);
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);
+}
+void GLES3Renderer::drawSkybox(const SceneDocument& scene) {
+    if(!scene.skyboxEnabled||!skyboxProgram_||!environmentCube_||!meshes_[0].vao)return;
+    Matrix4 view=scene.camera.viewMatrix();
+    view.at(0,3)=0.0f;view.at(1,3)=0.0f;view.at(2,3)=0.0f;
+    const Matrix4 vp=projection_*view;
+    glDepthFunc(GL_LEQUAL);glDepthMask(GL_FALSE);glUseProgram(skyboxProgram_);
+    glUniformMatrix4fv(skyboxViewProjectionLocation_,1,GL_FALSE,vp.data());
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
+    glUniform1i(skyboxEnvironmentLocation_,1);glBindVertexArray(meshes_[0].vao);
+    glDrawElements(GL_TRIANGLES,meshes_[0].indexCount,GL_UNSIGNED_INT,nullptr);
+    glBindVertexArray(0);glUseProgram(0);glDepthMask(GL_TRUE);glDepthFunc(GL_LEQUAL);
+    glActiveTexture(GL_TEXTURE0);
 }
 void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeconds) {
     if(!shadowsReady_||!shadowFramebuffer_)return;
@@ -409,7 +481,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     renderShadowMap(scene,elapsedSeconds);
     const int viewX=leftPanelWidth(),viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
     const int viewHeight=std::max(1,height_-viewportTop());glViewport(viewX,0,viewWidth,viewHeight);glEnable(GL_DEPTH_TEST);
-    const Matrix4 view=scene.camera.viewMatrix();drawGround(scene);glUseProgram(program_);
+    const Matrix4 view=scene.camera.viewMatrix();drawSkybox(scene);drawGround(scene);glUseProgram(program_);
     glUniform3f(cameraLocation_,scene.camera.position().x,scene.camera.position().y,scene.camera.position().z);
     const Matrix4 light=lightVP(scene);glUniformMatrix4fv(lightViewProjectionLocation_,1,GL_FALSE,light.data());
     glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
@@ -420,6 +492,10 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
         glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
         glUniform3f(colorLocation_,o.material.baseColor.x,o.material.baseColor.y,o.material.baseColor.z);
         glUniform1f(roughnessLocation_,o.material.roughness);glUniform1f(metallicLocation_,o.material.metallic);
+        GLuint texture=0;
+        if(!o.textureName.empty()) { const auto found=textures_.find(o.textureName);if(found!=textures_.end())texture=found->second; }
+        glUniform1i(hasTextureLocation_,texture?1:0);glUniform1i(albedoTextureLocation_,2);
+        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,texture);
         glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
     if(!scene.objects.empty())for(const auto& o:scene.objects)drawObject(o);else for(const auto& o:scene.cubes)drawObject(o);
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
@@ -812,6 +888,11 @@ void GLES3Renderer::dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,i
 
 void GLES3Renderer::shutdown() noexcept {
     for(auto& mesh:meshes_) shutdownMesh(mesh);
+    for(auto& item:textures_)if(item.second)glDeleteTextures(1,&item.second);
+    textures_.clear();
+    if(skyboxProgram_)glDeleteProgram(skyboxProgram_);
+    skyboxProgram_=0;skyboxViewProjectionLocation_=skyboxEnvironmentLocation_=-1;
+    albedoTextureLocation_=hasTextureLocation_=-1;
     if(shadowTexture_)glDeleteTextures(1,&shadowTexture_);
     if(shadowFramebuffer_)glDeleteFramebuffers(1,&shadowFramebuffer_);
     if(environmentCube_)glDeleteTextures(1,&environmentCube_);
