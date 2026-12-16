@@ -1,66 +1,45 @@
 # Kix Engine Roadmap
+Feature status reflects committed code and automated checks; CI is not physical-device verification.
 
-This roadmap distinguishes implemented 0.7 features from planned work. A feature is not called device-verified merely because the Android APK builds.
+## 0.8.0 — Lua Creator
+- [x] Remove active KixScript parser and input interpreter.
+- [x] Store camera, objects, materials, key layout and skybox independently in SceneDocument.
+- [x] Add embedded Lua 5.5.1 runtime and Lua scene serialization.
+- [x] Migrate old 0.7 scene saves once through a compatibility importer.
+- [x] Add Lua `update(dt)`, `Kix`, `Input.is_down`, `Keys` and `Joystick.left` bindings.
+- [x] Limit script sizes and instruction execution; omit filesystem/process/debug libraries.
+- [x] Add a large interactive virtual left joystick when RUN is active.
+- [x] Keep single-finger camera orbit and two-finger pinch zoom.
+- [x] Enlarge toolbar, asset tiles, Inspector controls and virtual buttons.
+- [x] Add UVs to primitive meshes and PPM P3 albedo texture loading.
+- [x] Render the generated cubemap as a skybox and use it for material reflections.
+- [x] Save texture assignment and skybox state in Lua scenes.
+- [x] Add Lua runtime and legacy migration regression tests.
 
-## 0.7.1 — Mobile authoring and key input
+## 0.8.x — Content workflow
+- [ ] PNG/JPEG image decoding and Android document-picker import.
+- [ ] Texture preview, UV tiling/offset and material presets.
+- [ ] Import a six-face skybox or equirectangular HDR environment.
+- [ ] Object duplicate/delete, scrollable scene list and undo/redo.
+- [ ] In-app Lua editor with syntax highlighting, error panel and save.
+- [ ] OBJ then glTF model import.
 
-- [x] C++17 scene core, Camera3D and procedural cube, sphere, plane and cylinder meshes.
-- [x] Android NativeActivity application using OpenGL ES 3.0.
-- [x] Landscape editor with Assets/Scene dock, central viewport and right Inspector.
-- [x] Flat editor floor without the earlier visible grid.
-- [x] Larger starter primitives, larger new-primitive defaults and one-time scale migration for older saved scenes.
-- [x] World-space X/Y/Z transform handles with expanded touch hit testing and axis-constrained dragging.
-- [x] Inspector position, rotation, scale, roughness, metallic and RGB controls.
-- [x] Eight-swatch color picker and RGB fine adjustment.
-- [x] Per-object Active Collision toggle persisted in KixScript.
-- [x] Optional AABB object-to-object contacts when both objects enable Active Collision.
-- [x] RUN/STOP gravity simulation and floor contact.
-- [x] Sixteen draggable virtual input buttons with A–Z key assignment.
-- [x] Physical keyboard input for supported mapped keys.
-- [x] KixScript input block with key.map(KEY_NAME) conditions and selected-object coordinate updates.
-- [x] Persistence for scene, camera, transforms, materials, collision flags, input script and virtual-key layout.
-- [x] Fullscreen launch theme plus runtime immersive-sticky flags.
-- [x] GGX lighting, one directional shadow map and generated cubemap reflections.
-- [x] Linux/Windows core tests and Android ARM32/ARM64 packaging in CI.
+## 0.9 — Gameplay foundation
+- [ ] Entity/component API and stable Lua handles for scene objects.
+- [ ] Player controller, camera follow and character collider.
+- [ ] Fixed-step physics, friction, restitution and collision layers.
+- [ ] Input actions, gamepad support and configurable mobile control layouts.
 
-## 0.7.1 — Android startup stability patch
+## 1.0 — Payback-style prototype
+- [ ] Vehicle physics and car controller.
+- [ ] Third-person character movement, weapons and damage.
+- [ ] Opponent/pedestrian AI and navigation.
+- [ ] Streaming city blocks, traffic and mission framework.
+- [ ] Audio, save slots, profiling and game export workflow.
 
-- [x] Apply fullscreen flags through the NativeActivity window API.
-- [x] Add EGL RGB565 fallback and startup-stage diagnostics.
-- [x] Recover graphics after focus regain when EGL context is lost.
-- [x] Cap rendering at 60 FPS on mobile GPUs.
-
-## 0.8 — Scene editing workflow
-
-- [ ] Accurate ray-based mesh picking and gizmo ray/plane intersection.
-- [ ] Scrollable scene hierarchy and object delete/duplicate.
-- [ ] Undo/redo and multi-selection.
-- [ ] More flexible color controls and user material presets.
-- [ ] Scene/project browser and asset management.
-- [ ] Model import (OBJ first, then glTF).
-
-## 0.9 — Runtime and physics
-
-- [ ] General collision shapes and rotated-object collision bounds.
-- [ ] Mass, friction, restitution and collision layers.
-- [ ] Stable fixed-step accumulator with tunable simulation settings.
-- [ ] More input events and script value types.
-- [ ] Script validation feedback and editor-side script editing.
-
-## 1.0 — Rendering and platform growth
-
-- [ ] User-imported textures and normal maps.
-- [ ] HDR environment import and prefiltered image-based lighting.
-- [ ] Cascaded shadow maps and graphics quality presets.
-- [ ] GPU timing/profiling and device capability detection.
-- [ ] Vulkan backend evaluation.
-
-## Known limitations in 0.7.0
-
-- Object selection is approximate screen-space center-radius picking, not mesh ray picking.
-- Gizmo dragging projects the selected world axis into screen space; it is not yet a full ray/plane constraint solver.
-- Active Collision is a lightweight AABB response. Both objects must enable it; rotated bounds and full rigid-body behavior are not implemented.
-- The KixScript input runtime is intentionally limited to simple variables, key conditions and selected-object position changes.
-- Reflections use a procedural cubemap, not SSR, HDRI or ray tracing.
-- Shadows use one directional depth map, not cascaded shadow maps.
-- Android immersive mode behavior and frame rate still require testing on physical devices with different firmware and GPUs.
+## Current limits
+- Lua currently operates on the selected object, not a full Entity/Component API.
+- Texture importer currently supports PPM P3 only; PNG/JPEG/document picker are not part of 0.8.0.
+- Skybox is procedural, not imported HDRI.
+- Picking/gizmo drag remain approximate; physics and collision are not a full commercial engine.
+- Android touch/GPU/performance still need testing on physical devices.
