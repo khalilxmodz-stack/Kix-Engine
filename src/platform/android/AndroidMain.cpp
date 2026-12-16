@@ -7,6 +7,7 @@
 #include <android_native_app_glue.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <GLES3/gl3.h>
 #include <time.h>
 #include <signal.h>
 #include <unistd.h>
