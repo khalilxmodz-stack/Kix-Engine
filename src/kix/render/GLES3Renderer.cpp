@@ -433,6 +433,37 @@ bool GLES3Renderer::worldToScreen(const SceneDocument& scene,const Vector3& poin
            y>=static_cast<float>(top)&&y<static_cast<float>(height_);
 }
 
+int GLES3Renderer::keyMapButtonAt(const SceneDocument& scene,float x,float y) const noexcept {
+    const float viewWidth=static_cast<float>(std::max(1,width_-leftPanelWidth()-rightPanelWidth()));
+    const float viewHeight=static_cast<float>(std::max(1,height_-viewportTop()));
+    for(std::size_t i=0;i<scene.keyMap.size();++i) {
+        const float bx=static_cast<float>(leftPanelWidth())+scene.keyMap[i].x*viewWidth;
+        const float by=static_cast<float>(viewportTop())+scene.keyMap[i].y*viewHeight;
+        if(x>=bx-8.0f&&x<=bx+52.0f&&y>=by-8.0f&&y<=by+47.0f)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+int GLES3Renderer::keyMapLetterAt(float x,float y) const noexcept {
+    const float top=static_cast<float>(viewportTop()+25);
+    if(y<top||y>=top+57.0f||x<static_cast<float>(leftPanelWidth()+12)) return -1;
+    const int row=static_cast<int>((y-top)/31.0f);
+    const int col=static_cast<int>((x-static_cast<float>(leftPanelWidth()+12))/35.0f);
+    const float localX=std::fmod(x-static_cast<float>(leftPanelWidth()+12),35.0f);
+    if(row<0||row>1||col<0||col>=13||localX>31.0f) return -1;
+    const int letter=row*13+col;
+    return letter<26?letter:-1;
+}
+void GLES3Renderer::moveKeyMapButton(SceneDocument& scene,int index,float screenX,float screenY) const noexcept {
+    if(index<0||index>=static_cast<int>(scene.keyMap.size())) return;
+    const float viewWidth=static_cast<float>(std::max(1,width_-leftPanelWidth()-rightPanelWidth()));
+    const float viewHeight=static_cast<float>(std::max(1,height_-viewportTop()));
+    const float x=screenX-static_cast<float>(leftPanelWidth())-22.0f;
+    const float y=screenY-static_cast<float>(viewportTop())-19.5f;
+    scene.keyMap[static_cast<std::size_t>(index)].x=std::clamp(x/viewWidth,0.0f,std::max(0.0f,(viewWidth-44.0f)/viewWidth));
+    scene.keyMap[static_cast<std::size_t>(index)].y=std::clamp(y/viewHeight,0.0f,std::max(0.0f,(viewHeight-39.0f)/viewHeight));
+}
+
 int GLES3Renderer::pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept {
     float bestDistance=1.0e9f;
     int best=-1;
@@ -442,7 +473,7 @@ int GLES3Renderer::pickObject(const SceneDocument& scene,float elapsedSeconds,fl
         const Vector3 pos=object.position+object.movePerSecond*elapsedSeconds;
         if(!worldToScreen(scene,pos,sx,sy)) continue;
         const float dx=x-sx,dy=y-sy;
-        const float radius=std::clamp(std::max({object.scale.x,object.scale.y,object.scale.z})*22.0f,24.0f,72.0f);
+        const float radius=std::clamp(std::max({object.scale.x,object.scale.y,object.scale.z})*25.0f,30.0f,92.0f);
         const float distance=std::sqrt(dx*dx+dy*dy);
         if(distance<radius&&distance<bestDistance) { bestDistance=distance; best=static_cast<int>(i); }
     }
@@ -466,6 +497,7 @@ Vector3 GLES3Renderer::screenToGround(const SceneDocument& scene,float x,float y
 }
 
 int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
+    if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-300)&&x<static_cast<float>(width_-204)) return 4;
     if(y<static_cast<float>(toolbarHeight())&&x>=static_cast<float>(width_-204)) {
         if(x<static_cast<float>(width_-137))return 2;
         if(x<static_cast<float>(width_-70))return 1;
@@ -514,17 +546,25 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
             const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/2.0f));
             return cell>=0&&cell<2?132+cell:-1;
         }
-        if(y>=430.0f&&y<height_) {
+        if(y>=430.0f&&y<457.0f) {
             const int cell=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-16.0f)/6.0f));
             return cell>=0&&cell<6?140+cell:-1;
+        }
+        if(y>=463.0f&&y<491.0f) return 160;
+        if(y>=496.0f&&y<524.0f) return 161;
+        if(y>=532.0f&&y<590.0f) {
+            const int col=static_cast<int>((x-rightX-8.0f)/((rightPanelWidth()-24.0f)/4.0f));
+            const int row=static_cast<int>((y-532.0f)/31.0f);
+            return col>=0&&col<4&&row>=0&&row<2?170+row*4+col:-1;
         }
     }
     return -1;
 }
 
 void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
-                                 bool moveMode,bool running,bool draggingPrimitive,int primitiveType,
-                                 float pointerX,float pointerY) {
+                                 bool moveMode,bool running,bool keyMapMode,bool colorPaletteMode,
+                                 int selectedKeyMapButton,const std::array<bool,16>& keyMapPressed,
+                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY) {
     if(!uiProgram_||!uiVertexArray_) return;
     const SceneObjectSpec* selected=(selectedIndex>=0&&selectedIndex<static_cast<int>(scene.objects.size()))
         ?&scene.objects[static_cast<std::size_t>(selectedIndex)]:nullptr;
@@ -539,6 +579,8 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
     addRect(v,0,0,static_cast<float>(width_),42.0f,0.075f,0.090f,0.12f,1.0f,width_,height_);
     addText(v,"KIX",12.0f,14.0f,1.8f,0.42f,0.78f,1.0f,width_,height_);
     addText(v,"3D WORLD EDITOR",52.0f,15.0f,1.1f,0.86f,0.91f,0.98f,width_,height_);
+    addRect(v,static_cast<float>(width_-300),6.0f,88.0f,29.0f,keyMapMode?0.12f:0.12f,keyMapMode?0.42f:0.19f,keyMapMode?0.34f:0.25f,1.0f,width_,height_);
+    addText(v,"KEY MAP",static_cast<float>(width_-291),17.0f,0.88f,1,1,1,width_,height_);
     addRect(v,static_cast<float>(width_-204),6.0f,62.0f,29.0f,moveMode?0.12f:0.11f,moveMode?0.42f:0.16f,moveMode?0.34f:0.22f,1.0f,width_,height_);
     addText(v,"MOVE",static_cast<float>(width_-194),17.0f,1.0f,1,1,1,width_,height_);
     addRect(v,static_cast<float>(width_-137),6.0f,62.0f,29.0f,0.12f,0.30f,0.22f,1.0f,width_,height_);
@@ -615,10 +657,63 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
                       static_cast<double>(selected->material.baseColor.y),
                       static_cast<double>(selected->material.baseColor.z));
         propertyRow(414.0f,430.0f,text,{"R-","R+","G-","G+","B-","B+"},1);
+        addRect(v,right+8.0f,463.0f,rightW-16.0f,27.0f,
+                selected->collisionEnabled?0.13f:0.12f,selected->collisionEnabled?0.36f:0.17f,
+                selected->collisionEnabled?0.25f:0.22f,1.0f,width_,height_);
+        addText(v,selected->collisionEnabled?"ACTIVE COLLISION: ON":"ACTIVE COLLISION: OFF",
+                right+13.0f,472.0f,0.80f,1.0f,1.0f,1.0f,width_,height_);
+        addRect(v,right+8.0f,496.0f,rightW-16.0f,27.0f,0.18f,0.23f,0.31f,1.0f,width_,height_);
+        addText(v,"COLOR PICKER",right+13.0f,505.0f,0.86f,1.0f,1.0f,1.0f,width_,height_);
+        if(colorPaletteMode) {
+            const std::array<std::array<float,3>,8> palette={{
+                {{1.0f,0.20f,0.16f}},{{0.98f,0.52f,0.13f}},{{1.0f,0.86f,0.18f}},{{0.22f,0.82f,0.32f}},
+                {{0.14f,0.62f,0.98f}},{{0.28f,0.34f,0.98f}},{{0.72f,0.30f,0.92f}},{{0.90f,0.93f,0.98f}}
+            }};
+            const float swatchW=(rightW-24.0f)/4.0f;
+            for(int i=0;i<8;++i) {
+                const float sx=right+8.0f+static_cast<float>(i%4)*swatchW;
+                const float sy=532.0f+static_cast<float>(i/4)*31.0f;
+                const auto& color=palette[static_cast<std::size_t>(i)];
+                addRect(v,sx,sy,swatchW-3.0f,26.0f,color[0],color[1],color[2],1.0f,width_,height_);
+            }
+        }
     } else {
         addText(v,"SELECT AN OBJECT",right+12.0f,94.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
         addText(v,"TAP A SHAPE OR",right+12.0f,116.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
         addText(v,"DRAG FROM ASSETS",right+12.0f,132.0f,0.9f,0.78f,0.85f,0.92f,width_,height_);
+    }
+
+    if(keyMapMode) {
+        addText(v,"SELECT SLOT, THEN TAP A-Z TO ASSIGN",left+12.0f,static_cast<float>(viewportTop()+5),
+                0.84f,0.95f,0.90f,0.66f,width_,height_);
+        const float keyStart=left+12.0f;
+        for(int key=0;key<26;++key) {
+            const int row=key/13,col=key%13;
+            const float kx=keyStart+static_cast<float>(col)*35.0f;
+            const float ky=static_cast<float>(viewportTop()+25+row*31);
+            addRect(v,kx,ky,31.0f,26.0f,0.15f,0.19f,0.25f,1.0f,width_,height_);
+            addText(v,std::string(1,static_cast<char>('A'+key)),kx+11.0f,ky+8.0f,0.92f,1,1,1,width_,height_);
+        }
+    }
+    if(keyMapMode||running) {
+        const float viewWidth=static_cast<float>(std::max(1,width_-leftPanelWidth()-rightPanelWidth()));
+        const float viewHeight=static_cast<float>(std::max(1,height_-viewportTop()));
+        for(std::size_t i=0;i<scene.keyMap.size();++i) {
+            const auto& key=scene.keyMap[i];
+            const float bx=left+key.x*viewWidth;
+            const float by=static_cast<float>(viewportTop())+key.y*viewHeight;
+            const bool active=static_cast<int>(i)==selectedKeyMapButton;
+            const bool pressed=keyMapPressed[i];
+            addRect(v,bx,by,44.0f,39.0f,
+                    pressed?0.20f:(active?0.18f:0.11f),
+                    pressed?0.48f:(active?0.40f:0.16f),
+                    pressed?0.35f:(active?0.30f:0.22f),0.88f,width_,height_);
+            std::string label=key.keyName;
+            if(label.rfind("KEY_",0)==0) label=label.substr(4);
+            if(label=="SPACE") label="SPC";
+            if(label.size()>5U) label.resize(5U);
+            addText(v,label,bx+5.0f,by+14.0f,0.88f,1,1,1,width_,height_);
+        }
     }
 
     // Coordinates stay near selection; axis arrows are real world-space lines.
@@ -656,7 +751,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
 void GLES3Renderer::drawTransformGizmo(const SceneDocument& scene,int selectedIndex,int activeAxis) {
     if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size())||!gridProgram_)return;
     const Vector3 origin=scene.objects[static_cast<std::size_t>(selectedIndex)].position;
-    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.18f,1.15f,2.25f);
+    const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.22f,1.55f,3.20f);
     const std::array<Vector3,3> dirs={Vector3{1,0,0},Vector3{0,1,0},Vector3{0,0,1}};
     const std::array<std::array<float,3>,3> colors={std::array<float,3>{0.98f,0.18f,0.16f},
         std::array<float,3>{0.16f,0.92f,0.28f},std::array<float,3>{0.18f,0.48f,1.0f}};
@@ -670,7 +765,7 @@ void GLES3Renderer::drawTransformGizmo(const SceneDocument& scene,int selectedIn
     glEnable(GL_DEPTH_TEST);glUseProgram(gridProgram_);const Matrix4 vp=projection_*scene.camera.viewMatrix();
     glUniformMatrix4fv(gridViewProjectionLocation_,1,GL_FALSE,vp.data());glBindVertexArray(gridVertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER,gridVertexBuffer_);glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(data.size()*sizeof(GridVertex)),data.data(),GL_STREAM_DRAW);
-    glLineWidth(3.0f);glDrawArrays(GL_LINES,0,static_cast<GLsizei>(data.size()));
+    glLineWidth(4.0f);glDrawArrays(GL_LINES,0,static_cast<GLsizei>(data.size()));
     glBindVertexArray(0);glUseProgram(0);glViewport(0,0,width_,height_);
 }
 int GLES3Renderer::pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept {
@@ -679,20 +774,34 @@ int GLES3Renderer::pickGizmoAxis(const SceneDocument& scene,int selectedIndex,fl
     const float len=std::clamp((scene.camera.position()-scene.camera.target()).length()*0.18f,1.15f,2.25f);
     float sx=0,sy=0;if(!worldToScreen(scene,origin,sx,sy))return -1;
     const std::array<Vector3,3> dirs={Vector3{1,0,0},Vector3{0,1,0},Vector3{0,0,1}};
-    float best=25.0f;int hit=-1;
-    for(int axis=0;axis<3;++axis){float ex=0,ey=0;if(!worldToScreen(scene,origin+dirs[static_cast<std::size_t>(axis)]*len,ex,ey))continue;
-        const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;if(den<1.0f)continue;
-        const float t=std::clamp(((x-sx)*vx+(y-sy)*vy)/den,0.0f,1.0f),dx=x-(sx+t*vx),dy=y-(sy+t*vy);
-        const float dist=std::sqrt(dx*dx+dy*dy);if(dist<best){best=dist;hit=axis;}}
+    float best=54.0f;int hit=-1;
+    for(int axis=0;axis<3;++axis) {
+        float ex=0,ey=0;
+        if(!worldToScreen(scene,origin+dirs[static_cast<std::size_t>(axis)]*len,ex,ey)) continue;
+        const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;
+        if(den<1.0f) continue;
+        const float t=std::clamp(((x-sx)*vx+(y-sy)*vy)/den,0.0f,1.0f);
+        const float dx=x-(sx+t*vx),dy=y-(sy+t*vy);
+        const float lineDistance=std::sqrt(dx*dx+dy*dy);
+        const float tipDx=x-ex,tipDy=y-ey;
+        const float tipDistance=std::sqrt(tipDx*tipDx+tipDy*tipDy);
+        const float distance=std::min(lineDistance,tipDistance*0.82f);
+        if(distance<best) { best=distance;hit=axis; }
+    }
     return hit;
 }
 void GLES3Renderer::dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,int axis,float px,float py,float x,float y) const noexcept {
     if(selectedIndex<0||selectedIndex>=static_cast<int>(scene.objects.size())||axis<0||axis>2)return;
     auto& object=scene.objects[static_cast<std::size_t>(selectedIndex)];
     const Vector3 direction=axis==0?Vector3{1,0,0}:(axis==1?Vector3{0,1,0}:Vector3{0,0,1});
-    float sx=0,sy=0,ex=0,ey=0;if(!worldToScreen(scene,object.position,sx,sy)||!worldToScreen(scene,object.position+direction,ex,ey))return;
-    const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;if(den<0.25f)return;
-    const float amount=std::clamp(((x-px)*vx+(y-py)*vy)/den,-2.0f,2.0f);object.position+=direction*amount;
+    float sx=0,sy=0,ex=0,ey=0;
+    if(!worldToScreen(scene,object.position,sx,sy)||
+       !worldToScreen(scene,object.position+direction*2.0f,ex,ey)) return;
+    const float vx=ex-sx,vy=ey-sy,den=vx*vx+vy*vy;
+    float amount=0.0f;
+    if(den>=0.08f) amount=std::clamp(((x-px)*vx+(y-py)*vy)/den*2.0f,-2.5f,2.5f);
+    else amount=(axis==1?-(y-py):(x-px))*0.008f;
+    object.position+=direction*amount;
 }
 
 void GLES3Renderer::shutdown() noexcept {
