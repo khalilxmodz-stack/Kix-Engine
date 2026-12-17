@@ -612,7 +612,7 @@ void testTriangleCityCollisionAndCcd() {
     cityFloor.collisionMesh=kix::PhysicsWorld::buildTriangleMesh(floorMesh);
     CHECK(floorScene.addObject(cityFloor));
     kix::SceneObjectSpec falling;falling.name="CarBody";
-    falling.position={0,0.25f,0};falling.scale={0.3f,0.3f,0.3f};
+    falling.position={0,0.25f,0};falling.scale={1,1,1};
     falling.rigidBody.type=kix::RigidBodyType::Dynamic;
     falling.rigidBody.shape=kix::CollisionShape::Sphere;
     falling.rigidBody.colliderRadius=0.3f;falling.rigidBody.useGravity=false;
