@@ -217,7 +217,7 @@ void resolve(SceneObjectSpec& a,SceneObjectSpec& b,Vector3& va,Vector3& vb,const
                 jt=std::clamp(jt,-jn*mu,jn*mu);const Vector3 jf=tangent*jt;
                 impulse(a,va,-jf,ra);impulse(b,vb,jf,rb);}}
     }
-    const float correction=c.depth*0.98f/sum;
+    const float correction=c.depth/sum;
     a.position-=c.normal*(correction*ia);b.position+=c.normal*(correction*ib);
 }
 bool controllerBlocked(const SceneDocument& scene,const SceneObjectSpec& player,const Vector3& p,
