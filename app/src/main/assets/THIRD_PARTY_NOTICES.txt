@@ -45,3 +45,16 @@ Bundled runtime model pack:
 - NPC character: original license file is preserved beside the glTF at models/kixEngine/game_npc_character/license.txt.
 
 These license files are copied unchanged from the supplied kixEngine.zip and included in the Android APK.
+
+
+Asset attribution and license conditions (original files are retained beside each model):
+
+- "2023 BMW M3 Touring" by Ddiaz Design, Sketchfab: https://sketchfab.com/3d-models/2023-bmw-m3-touring-f540fdbc0d93435d96ef354f01720dc0
+  Licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0): https://creativecommons.org/licenses/by-nc-sa/4.0/
+  **Non-commercial use only** under this license. Any commercial distribution requires separate permission or a replacement model with a commercial-friendly license.
+
+- "CCity Building Set 1" by Neberkenezer, Sketchfab: https://sketchfab.com/3d-models/ccity-building-set-1-a2d5c7bfcc2148fb8994864c43dfcc97
+  Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+- "Game NPC character" by SergeiLb, Sketchfab: https://sketchfab.com/3d-models/game-npc-character-226420abb29040a5914b7834ebbbc041
+  Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/

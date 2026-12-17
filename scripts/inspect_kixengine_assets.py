@@ -25,6 +25,29 @@ def main() -> None:
             if gltf_path not in names or license_path not in names:
                 raise SystemExit(f"Missing glTF or original license file: {folder}")
             model = json.loads(archive.read(gltf_path))
+            roots = model.get("scenes", [{}])[model.get("scene", 0)].get("nodes", []) if model.get("scenes") else []
+            root_info = [
+                {
+                    "index": index,
+                    "name": model["nodes"][index].get("name", ""),
+                    "translation": model["nodes"][index].get("translation"),
+                    "scale": model["nodes"][index].get("scale"),
+                    "matrix": model["nodes"][index].get("matrix"),
+                }
+                for index in roots[:20]
+            ]
+            mesh_nodes = [
+                {
+                    "name": node.get("name", ""),
+                    "mesh": node.get("mesh"),
+                    "translation": node.get("translation"),
+                    "scale": node.get("scale"),
+                    "matrix": node.get("matrix"),
+                }
+                for node in model.get("nodes", []) if node.get("mesh") is not None
+            ][:20]
+            print(f"GLTF_ROOTS {PurePosixPath(folder).name}: {root_info}")
+            print(f"GLTF_MESH_NODES {PurePosixPath(folder).name}: {mesh_nodes}")
             missing: list[str] = []
             for buffer in model.get("buffers", []):
                 uri = buffer.get("uri", "")
