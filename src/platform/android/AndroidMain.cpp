@@ -557,7 +557,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             return 1;
         }
         const char character=keyToAscii(key,AKeyEvent_getMetaState(event));
-        if(character!='\\0'&&object->name.size()<28U)object->name.push_back(character);
+        if(character!='\0'&&object->name.size()<28U)object->name.push_back(character);
         return 1;
     }
     if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady)return 0;
@@ -627,9 +627,14 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     if(action==AMOTION_EVENT_ACTION_MOVE) {
         if(state->running) {
             if(state->joystickPointerId>=0) {
-                const int index=AMotionEvent_findPointerIndex(event,state->joystickPointerId);
-                if(index>=0)updateJoystick(*state,AMotionEvent_getX(event,index),
-                                           AMotionEvent_getY(event,index),screenHeight);
+                int index=-1;
+                for(std::size_t i=0;i<AMotionEvent_getPointerCount(event);++i) {
+                    if(AMotionEvent_getPointerId(event,i)==state->joystickPointerId) {
+                        index=static_cast<int>(i);break;
+                    }
+                }
+                if(index>=0)updateJoystick(*state,AMotionEvent_getX(event,static_cast<std::size_t>(index)),
+                                           AMotionEvent_getY(event,static_cast<std::size_t>(index)),screenHeight);
             }
             return 1;
         }
