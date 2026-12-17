@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(KixEngine VERSION 0.8.1 LANGUAGES C CXX)
+project(KixEngine VERSION 0.9.0 LANGUAGES C CXX)
 option(KIX_BUILD_TESTS "Build Kix Engine tests" ON)
 option(KIX_BUILD_EXAMPLES "Build Kix Engine examples" ON)
 option(KIX_BUILD_ANDROID_APP "Build Android NativeActivity and GLES3 renderer" OFF)
@@ -36,9 +36,12 @@ endif()
 add_library(kix_core STATIC
     src/kix/core/Engine.cpp src/kix/core/Node.cpp
     src/kix/core/LegacySceneImporter.cpp src/kix/physics/PhysicsWorld.cpp
-    src/kix/script/LuaRuntime.cpp src/kix/render/Mesh.cpp)
+    src/kix/script/LuaRuntime.cpp src/kix/render/Mesh.cpp
+    src/kix/assets/ModelImporter.cpp src/kix/assets/cgltf_impl.c
+    src/kix/assets/stb_image_impl.cpp)
 add_library(Kix::Core ALIAS kix_core)
-target_include_directories(kix_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
+target_include_directories(kix_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 target_compile_features(kix_core PUBLIC cxx_std_17)
 target_link_libraries(kix_core PUBLIC kix_lua)
 set_target_properties(kix_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)

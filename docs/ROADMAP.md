@@ -1,45 +1,54 @@
-# Kix Engine Roadmap
-Feature status reflects committed code and automated checks; CI is not physical-device verification.
+# Kix Single-Game Runtime Roadmap
 
-## 0.8.0 — Lua Creator
-- [x] Remove active KixScript parser and input interpreter.
-- [x] Store camera, objects, materials, key layout and skybox independently in SceneDocument.
-- [x] Add embedded Lua 5.5.1 runtime and Lua scene serialization.
-- [x] Migrate old 0.7 scene saves once through a compatibility importer.
-- [x] Add Lua `update(dt)`, `Kix`, `Input.is_down`, `Keys` and `Joystick.left` bindings.
-- [x] Limit script sizes and instruction execution; omit filesystem/process/debug libraries.
-- [x] Add a large interactive virtual left joystick when RUN is active.
-- [x] Keep single-finger camera orbit and two-finger pinch zoom.
-- [x] Enlarge toolbar, asset tiles, Inspector controls and virtual buttons.
-- [x] Add UVs to primitive meshes and PPM P3 albedo texture loading.
-- [x] Render the generated cubemap as a skybox and use it for material reflections.
-- [x] Save texture assignment and skybox state in Lua scenes.
-- [x] Add Lua runtime and legacy migration regression tests.
+The target is one Android open-world action/driving game, not a general-purpose game engine. Feature status reflects committed code and CI tests; CI is not physical-device verification.
 
-## 0.8.x — Content workflow
-- [ ] PNG/JPEG image decoding and Android document-picker import.
-- [ ] Texture preview, UV tiling/offset and material presets.
-- [ ] Import a six-face skybox or equirectangular HDR environment.
-- [ ] Object duplicate/delete, scrollable scene list and undo/redo.
-- [ ] In-app Lua editor with syntax highlighting, error panel and save.
-- [ ] OBJ then glTF model import.
+## 0.9.0 — Asset and physics foundation
+- [x] Static OBJ geometry import with UVs, normals, triangulation and basic MTL diffuse material support.
+- [x] glTF 2.0 / GLB static geometry import, node world transforms and PBR base material factors.
+- [x] PNG/JPEG base-colour image decoding and imported texture upload.
+- [x] Imported model draw path and shadow-map support.
+- [x] Per-object model path and persistent rigid-body parameters.
+- [x] Static, dynamic and kinematic rigid-body modes.
+- [x] Fixed-step simulation with AABB contacts, mass-weighted separation, restitution and friction impulses.
+- [x] Basic character controller with gravity, jump, movement, wall blocking and rudimentary step attempt.
+- [x] Higher-detail studio IBL with multiple softbox reflections.
 
-## 0.9 — Gameplay foundation
-- [ ] Entity/component API and stable Lua handles for scene objects.
-- [ ] Player controller, camera follow and character collider.
-- [ ] Fixed-step physics, friction, restitution and collision layers.
-- [ ] Input actions, gamepad support and configurable mobile control layouts.
+## 0.9.x — Driving-game physics
+- [ ] Dedicated vehicle body, four wheel contact points and suspension spring/damper model.
+- [ ] Tire grip curve, lateral slip, handbrake and traction/braking forces.
+- [ ] Drivetrain, gears, steering response and speed-sensitive steering.
+- [ ] Stable capsule controller with slope limits, stair stepping and moving-platform support.
+- [ ] Spatial broadphase (grid or dynamic AABB tree) to replace pairwise collision checks.
+- [ ] Collision layers, trigger volumes and ray/shape queries.
+- [ ] Debug overlays for velocity, contact normals, wheel forces and collision bounds.
 
-## 1.0 — Payback-style prototype
-- [ ] Vehicle physics and car controller.
-- [ ] Third-person character movement, weapons and damage.
-- [ ] Opponent/pedestrian AI and navigation.
-- [ ] Streaming city blocks, traffic and mission framework.
-- [ ] Audio, save slots, profiling and game export workflow.
+## 0.10 — Game rendering and assets
+- [ ] Normal, metallic-roughness, emissive and occlusion texture maps.
+- [ ] Normal mapping, tone mapping and colour grading.
+- [ ] Dynamic reflection probes for vehicles and selected environment locations.
+- [ ] Optional screen-space reflections with low-end fallback.
+- [ ] LODs, frustum culling, instancing and compressed mobile texture formats.
+- [ ] glTF animation clips and skeletal mesh support.
 
-## Current limits
-- Lua currently operates on the selected object, not a full Entity/Component API.
-- Texture importer currently supports PPM P3 only; PNG/JPEG/document picker are not part of 0.8.0.
-- Skybox is procedural, not imported HDRI.
-- Picking/gizmo drag remain approximate; physics and collision are not a full commercial engine.
-- Android touch/GPU/performance still need testing on physical devices.
+## 0.11 — World and gameplay
+- [ ] Streaming city blocks, traffic lanes and pedestrian zones.
+- [ ] Vehicle and pedestrian AI, navigation and traffic signals.
+- [ ] Damage, weapons, pickups and mission triggers.
+- [ ] Audio, touch controls and optional controller support.
+- [ ] Save slots, performance telemetry and graphics quality settings.
+
+## 1.0 — First playable game
+- [ ] One complete playable district.
+- [ ] Player vehicle, on-foot movement and vehicle entry/exit.
+- [ ] Traffic, police/chase prototype and several mission types.
+- [ ] Stable frame pacing and memory budgets on ARM32 and ARM64.
+- [ ] Repeatable install/build/release process and device QA.
+
+## Current constraints
+- Imported models are static meshes only; skeletal animation and morph targets are not supported.
+- OBJ MTL support currently handles diffuse colour, shininess-to-roughness conversion and map_Kd.
+- glTF texture import currently wires only the base-colour image.
+- Rigid-body collision is AABB-based and uses pairwise object checks.
+- The character controller is a capsule-sized AABB approximation.
+- Reflections use a generated studio cubemap, not scene-captured probes or SSR.
+- Android model files are currently loaded from the app-specific external models/ directory referenced by scene Lua; an in-app document picker is not included.

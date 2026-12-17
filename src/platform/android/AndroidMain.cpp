@@ -11,6 +11,7 @@
 #include <time.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include <utility>
 #include <vector>
 #include <kix/render/GLES3Renderer.hpp>
+#include <kix/assets/ModelImporter.hpp>
 #include <kix/physics/PhysicsWorld.hpp>
 #include <kix/script/LuaRuntime.hpp>
 #include <kix/core/LegacySceneImporter.hpp>
@@ -137,6 +139,33 @@ void loadTextureAssets(android_app* app,AppState& state) {
         std::string error;
         if(!state.renderer.loadTexturePPM(item.first,source,&error))
             KIX_LOGE("Texture load failed (%s): %s",item.first,error.c_str());
+    }
+}
+
+void loadSceneModels(android_app* app,AppState& state) {
+    const char* external=app->activity->externalDataPath;
+    const char* internal=app->activity->internalDataPath;
+    const std::string root=external&&*external?external:(internal?internal:"");
+    if(!root.empty())mkdir((root+"/models").c_str(),0775);
+    for(const auto& object:state.scene.objects) {
+        if(object.modelPath.empty())continue;
+        std::string filePath=object.modelPath;
+        if(filePath.front()!='/') {
+            if(filePath.rfind("models/",0)==0)filePath=root+"/"+filePath;
+            else filePath=root+"/models/"+filePath;
+        }
+        kix::ImportedModel model;
+        std::string error;
+        if(!kix::ModelImporter::load(filePath,model,&error)) {
+            KIX_LOGE("MODEL_IMPORT_FAILED (%s): %s",filePath.c_str(),error.c_str());
+            continue;
+        }
+        if(!state.renderer.loadModel(object.modelPath,model,&error)) {
+            KIX_LOGE("MODEL_UPLOAD_FAILED (%s): %s",filePath.c_str(),error.c_str());
+            continue;
+        }
+        KIX_LOGI("MODEL_READY: key=%s primitives=%zu textures=%zu",
+                 object.modelPath.c_str(),model.primitives.size(),model.images.size());
     }
 }
 float pointerDistance(const AInputEvent* event) {
@@ -632,6 +661,7 @@ bool initializeGraphics(android_app* app,AppState& state) {
     }
     state.rendererReady=true;
     loadTextureAssets(app,state);
+    loadSceneModels(app,state);
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
     KIX_LOGI("KIX_STARTUP_READY: editor initialized (%d x %d), objects=%zu",

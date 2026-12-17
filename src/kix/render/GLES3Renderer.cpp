@@ -234,7 +234,7 @@ void GLES3Renderer::shutdownMesh(GpuMesh& mesh) noexcept {
 }
 
 bool GLES3Renderer::createEnvironmentMap(std::string* error) {
-    constexpr int size=64;glGenTextures(1,&environmentCube_);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
+    constexpr int size=128;glGenTextures(1,&environmentCube_);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
     const Vector3 sun=Vector3{0.48f,0.82f,0.31f}.normalized();
     for(int face=0;face<6;++face) {
         std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size*size*4));
@@ -244,10 +244,21 @@ bool GLES3Renderer::createEnvironmentMap(std::string* error) {
             switch(face){case 0:d={1,-v,-u};break;case 1:d={-1,-v,u};break;case 2:d={u,1,v};break;
                 case 3:d={u,-1,-v};break;case 4:d={u,-v,1};break;default:d={-u,-v,-1};break;}
             d=d.normalized();std::array<float,3> color{};
-            if(d.y>=0){const float h=std::clamp(d.y,0.0f,1.0f);color={0.16f+0.48f*h,0.25f+0.53f*h,0.38f+0.57f*h};}
-            else {const float g=std::clamp(1.0f+d.y,0.0f,1.0f);color={0.10f+0.20f*g,0.12f+0.22f*g,0.14f+0.25f*g};}
-            const float glow=std::pow(std::max(Vector3::dot(d,sun),0.0f),180.0f)*2.2f;
-            color[0]+=glow;color[1]+=glow*0.88f;color[2]+=glow*0.68f;
+            if(d.y>=0.0f) {
+                const float h=std::clamp(d.y,0.0f,1.0f);
+                color={0.16f+0.48f*h,0.24f+0.54f*h,0.37f+0.59f*h};
+            } else {
+                const float g=std::clamp(1.0f+d.y,0.0f,1.0f);
+                color={0.12f+0.24f*g,0.13f+0.25f*g,0.15f+0.28f*g};
+            }
+            const float sunGlow=std::pow(std::max(Vector3::dot(d,sun),0.0f),220.0f)*2.8f;
+            const float keyPanel=std::pow(std::max(Vector3::dot(d,Vector3{-0.62f,0.54f,0.57f}.normalized()),0.0f),46.0f)*2.2f;
+            const float fillPanel=std::pow(std::max(Vector3::dot(d,Vector3{0.70f,0.34f,-0.62f}.normalized()),0.0f),34.0f)*1.55f;
+            const float rimPanel=std::pow(std::max(Vector3::dot(d,Vector3{0.04f,0.18f,0.98f}.normalized()),0.0f),64.0f)*1.8f;
+            const float horizon=std::pow(std::max(0.0f,1.0f-std::abs(d.y+0.04f)*7.0f),5.0f)*0.12f;
+            color[0]+=sunGlow+keyPanel*1.0f+fillPanel*0.92f+rimPanel*0.72f+horizon;
+            color[1]+=sunGlow*0.86f+keyPanel*0.96f+fillPanel*0.98f+rimPanel*0.84f+horizon;
+            color[2]+=sunGlow*0.68f+keyPanel*0.90f+fillPanel*1.08f+rimPanel*1.0f+horizon;
             const std::size_t i=static_cast<std::size_t>((y*size+x)*4);
             for(int k=0;k<3;++k)pixels[i+static_cast<std::size_t>(k)]=static_cast<std::uint8_t>(std::clamp(color[static_cast<std::size_t>(k)]*255.0f,0.0f,255.0f));
             pixels[i+3]=255;
@@ -308,6 +319,68 @@ bool GLES3Renderer::loadTexturePPM(const std::string& name,const std::string& so
     return true;
 }
 
+bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model,std::string* error) {
+    if(name.empty()||model.primitives.empty()) {
+        if(error)*error="Model key and at least one triangle primitive are required";
+        return false;
+    }
+    GpuModel candidate;
+    candidate.textures.reserve(model.images.size());
+    for(const ImportedImage& image:model.images) {
+        if(image.width<=0||image.height<=0||
+           image.rgba.size()!=static_cast<std::size_t>(image.width)*static_cast<std::size_t>(image.height)*4U) {
+            candidate.textures.push_back(0);
+            continue;
+        }
+        GLuint texture=0;
+        glGenTextures(1,&texture);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,image.width,image.height,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        const GLenum textureError=glGetError();
+        if(!texture||textureError!=GL_NO_ERROR) {
+            if(texture)glDeleteTextures(1,&texture);
+            for(auto id:candidate.textures)if(id)glDeleteTextures(1,&id);
+            if(error)*error="Could not upload imported PNG/JPEG texture";
+            return false;
+        }
+        candidate.textures.push_back(texture);
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    candidate.primitives.reserve(model.primitives.size());
+    for(const ImportedPrimitive& primitive:model.primitives) {
+        GpuModelPrimitive gpu;
+        if(!uploadMesh(gpu.mesh,primitive.mesh)) {
+            for(auto& item:candidate.primitives)shutdownMesh(item.mesh);
+            for(auto id:candidate.textures)if(id)glDeleteTextures(1,&id);
+            if(error)*error="Could not upload imported model mesh";
+            return false;
+        }
+        if(primitive.materialIndex<model.materials.size()) {
+            const auto& material=model.materials[primitive.materialIndex];
+            gpu.material=material.material;
+            if(material.baseColorImage>=0&&
+               static_cast<std::size_t>(material.baseColorImage)<candidate.textures.size())
+                gpu.textureIndex=material.baseColorImage;
+        }
+        candidate.primitives.push_back(std::move(gpu));
+    }
+    const auto old=models_.find(name);
+    if(old!=models_.end()) {
+        for(auto& primitive:old->second.primitives)shutdownMesh(primitive.mesh);
+        for(auto id:old->second.textures)if(id)glDeleteTextures(1,&id);
+        models_.erase(old);
+    }
+    models_.emplace(name,std::move(candidate));
+    if(error)error->clear();
+    return true;
+}
+
 bool GLES3Renderer::createShadowMap(std::string* error) {
     static const char* vs="#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uModel;uniform mat4 uLightViewProjection;void main(){gl_Position=uLightViewProjection*uModel*vec4(aPosition,1.0);}\n";
     static const char* fs="#version 300 es\nprecision highp float;void main(){}\n";
@@ -352,9 +425,9 @@ bool GLES3Renderer::initialize(std::string* error) {
         "float D=distributionGGX(N,H,r),G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
         "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001),kd=(1.0-F)*(1.0-m);"
         "float visibility=shadowVisibility(N,L);vec3 direct=(kd*albedo/PI+spec)*vec3(3.0,2.85,2.6)*nl*mix(0.20,1.0,visibility);"
-        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*albedo*(1.0-m)*0.42;"
-        "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.78);"
-        "vec3 color=direct+diffuseEnv+envSpec*mix(0.52,1.45,m);color=color/(color+vec3(1.0));"
+        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*albedo*(1.0-m)*0.48;"
+        "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.68);"
+        "vec3 color=direct+diffuseEnv+envSpec*mix(0.82,1.95,m);color=color/(color+vec3(1.0));"
         "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
     program_=linkProgram(vertexSource,fragmentSource,error);
     if(!program_) return false;
@@ -508,10 +581,21 @@ void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeco
     glViewport(0,0,shadowResolution_,shadowResolution_);glClearDepthf(1.0f);glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(2.0f,4.0f);
     glUseProgram(shadowProgram_);glUniformMatrix4fv(shadowViewProjectionLocation_,1,GL_FALSE,light.data());
-    const auto render=[&](const SceneObjectSpec& o){const std::size_t i=static_cast<std::size_t>(o.type);if(i>=meshes_.size()||!meshes_[i].vao)return;
-        const Matrix4 model=modelFor(o,elapsedSeconds);glUniformMatrix4fv(shadowModelLocation_,1,GL_FALSE,model.data());
-        glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
-    for(const auto& object:scene.objects)render(object);
+    const auto renderMesh=[&](const GpuMesh& mesh,const Matrix4& model){
+        if(!mesh.vao)return;
+        glUniformMatrix4fv(shadowModelLocation_,1,GL_FALSE,model.data());
+        glBindVertexArray(mesh.vao);glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
+    };
+    for(const auto& object:scene.objects) {
+        const Matrix4 model=modelFor(object,elapsedSeconds);
+        const auto found=models_.find(object.modelPath);
+        if(!object.modelPath.empty()&&found!=models_.end()) {
+            for(const auto& primitive:found->second.primitives)renderMesh(primitive.mesh,model);
+        } else {
+            const std::size_t i=static_cast<std::size_t>(object.type);
+            if(i<meshes_.size())renderMesh(meshes_[i],model);
+        }
+    }
     glBindVertexArray(0);glUseProgram(0);glDisable(GL_POLYGON_OFFSET_FILL);glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
 void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
@@ -525,17 +609,43 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,shadowTexture_);glUniform1i(shadowMapLocation_,0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);glUniform1i(environmentMapLocation_,1);
-    const auto drawObject=[&](const SceneObjectSpec& o){const std::size_t i=static_cast<std::size_t>(o.type);if(i>=meshes_.size()||!meshes_[i].vao)return;
-        const Matrix4 model=modelFor(o,elapsedSeconds),mvp=projection_*view*model;
-        glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
-        glUniform3f(colorLocation_,o.material.baseColor.x,o.material.baseColor.y,o.material.baseColor.z);
-        glUniform1f(roughnessLocation_,o.material.roughness);glUniform1f(metallicLocation_,o.material.metallic);
-        GLuint texture=0;
-        if(!o.textureName.empty()) { const auto found=textures_.find(o.textureName);if(found!=textures_.end())texture=found->second; }
-        glUniform1i(hasTextureLocation_,texture?1:0);glUniform1i(albedoTextureLocation_,2);
-        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,texture);
-        glBindVertexArray(meshes_[i].vao);glDrawElements(GL_TRIANGLES,meshes_[i].indexCount,GL_UNSIGNED_INT,nullptr);};
-    for(const auto& object:scene.objects)drawObject(object);
+    const auto drawPart=[&](const GpuMesh& mesh,const Material& material,GLuint texture,
+                             const Matrix4& model,const Matrix4& mvp) {
+        if(!mesh.vao)return;
+        glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());
+        glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
+        glUniform3f(colorLocation_,material.baseColor.x,material.baseColor.y,material.baseColor.z);
+        glUniform1f(roughnessLocation_,material.roughness);
+        glUniform1f(metallicLocation_,material.metallic);
+        glUniform1i(hasTextureLocation_,texture?1:0);
+        glUniform1i(albedoTextureLocation_,2);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glBindVertexArray(mesh.vao);
+        glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
+    };
+    for(const auto& object:scene.objects) {
+        const Matrix4 model=modelFor(object,elapsedSeconds),mvp=projection_*view*model;
+        const auto imported=models_.find(object.modelPath);
+        if(!object.modelPath.empty()&&imported!=models_.end()) {
+            for(const auto& primitive:imported->second.primitives) {
+                GLuint texture=0;
+                if(primitive.textureIndex>=0&&
+                   static_cast<std::size_t>(primitive.textureIndex)<imported->second.textures.size())
+                    texture=imported->second.textures[static_cast<std::size_t>(primitive.textureIndex)];
+                drawPart(primitive.mesh,primitive.material,texture,model,mvp);
+            }
+        } else {
+            const std::size_t i=static_cast<std::size_t>(object.type);
+            if(i>=meshes_.size())continue;
+            GLuint texture=0;
+            if(!object.textureName.empty()) {
+                const auto found=textures_.find(object.textureName);
+                if(found!=textures_.end())texture=found->second;
+            }
+            drawPart(meshes_[i],object.material,texture,model,mvp);
+        }
+    }
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
 }
 
@@ -946,6 +1056,11 @@ void GLES3Renderer::dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,i
 
 void GLES3Renderer::shutdown() noexcept {
     for(auto& mesh:meshes_) shutdownMesh(mesh);
+    for(auto& model:models_) {
+        for(auto& primitive:model.second.primitives)shutdownMesh(primitive.mesh);
+        for(auto texture:model.second.textures)if(texture)glDeleteTextures(1,&texture);
+    }
+    models_.clear();
     for(auto& item:textures_)if(item.second)glDeleteTextures(1,&item.second);
     textures_.clear();
     if(skyboxProgram_)glDeleteProgram(skyboxProgram_);

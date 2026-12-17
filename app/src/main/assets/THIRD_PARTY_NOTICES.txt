@@ -24,3 +24,16 @@ SOFTWARE.
 
 Lua project: https://www.lua.org/
 Lua license: https://www.lua.org/license.html
+
+
+Third-party component: cgltf 1.15
+Copyright © 2018-2024 Johannes Kuhlmann.
+
+cgltf is distributed under the MIT License. The upstream header is vendored at third_party/cgltf.h.
+The copyright and permission notice are contained in that header.
+Project: https://github.com/jkuhlmann/cgltf
+
+Third-party component: stb_image (commit 21866938dc8288aec83f31bb02e655a0d3847cd7)
+Public domain image decoder (MIT alternative license is available in the source header).
+The upstream header is vendored at third_party/stb_image.h and retains its full license notice.
+Project: https://github.com/nothings/stb

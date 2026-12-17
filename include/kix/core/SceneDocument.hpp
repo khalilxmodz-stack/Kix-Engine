@@ -10,6 +10,18 @@
 namespace kix {
 using SceneObjectId = std::uint32_t;
 inline constexpr SceneObjectId invalidSceneObjectId = 0;
+enum class RigidBodyType : std::uint8_t { Static = 0, Dynamic = 1, Kinematic = 2 };
+
+struct RigidBody {
+    RigidBodyType type{RigidBodyType::Dynamic};
+    float mass{1.0f};
+    float friction{0.65f};
+    float restitution{0.04f};
+    float linearDamping{0.03f};
+    float gravityScale{1.0f};
+    bool useGravity{true};
+};
+
 struct SceneObjectSpec {
     SceneObjectId id{invalidSceneObjectId};
     SceneObjectId parentId{invalidSceneObjectId};
@@ -20,6 +32,8 @@ struct SceneObjectSpec {
     Vector3 movePerSecond{},rotatePerSecondDegrees{};
     bool spin{false},collisionEnabled{false};
     std::string textureName;
+    std::string modelPath;
+    RigidBody rigidBody{};
 };
 struct KeyMapButton { std::string keyName{"KEY_A"}; float x{0.62f},y{0.62f}; };
 struct SceneDocument {

@@ -79,6 +79,13 @@ PrimitiveType parseType(const std::string& name) {
     if(name=="cylinder")return PrimitiveType::Cylinder;
     return PrimitiveType::Cube;
 }
+const char* bodyTypeName(RigidBodyType type) {
+    switch(type) {
+        case RigidBodyType::Static: return "static";
+        case RigidBodyType::Kinematic: return "kinematic";
+        default: return "dynamic";
+    }
+}
 std::string quote(const std::string& value) {
     std::string out="\"";
     for(char c:value) {
@@ -217,11 +224,36 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
             object.spin=readBool(state_,-1,"spin",false);
             object.collisionEnabled=readBool(state_,-1,"collision",false);
             object.textureName=readString(state_,-1,"texture",{});
+            object.modelPath=readString(state_,-1,"model",{});
+            if(object.modelPath.size()>1024U) return fail("scene object model path exceeds 1024 bytes");
+            lua_getfield(state_,-1,"body");
+            if(!lua_isnil(state_,-1)&&!lua_istable(state_,-1))
+                return fail("scene object body must be a table");
+            if(lua_istable(state_,-1)) {
+                const std::string bodyType=readString(state_,-1,"type","dynamic");
+                if(bodyType=="static") object.rigidBody.type=RigidBodyType::Static;
+                else if(bodyType=="dynamic") object.rigidBody.type=RigidBodyType::Dynamic;
+                else if(bodyType=="kinematic") object.rigidBody.type=RigidBodyType::Kinematic;
+                else return fail("scene object body.type must be static, dynamic or kinematic");
+                if(!readNumber(state_,-1,"mass",object.rigidBody.mass) ||
+                   !readNumber(state_,-1,"friction",object.rigidBody.friction) ||
+                   !readNumber(state_,-1,"restitution",object.rigidBody.restitution) ||
+                   !readNumber(state_,-1,"linear_damping",object.rigidBody.linearDamping) ||
+                   !readNumber(state_,-1,"gravity_scale",object.rigidBody.gravityScale))
+                    return fail("scene object body values must be finite numbers");
+                object.rigidBody.useGravity=readBool(state_,-1,"use_gravity",true);
+            }
+            lua_pop(state_,1);
             object.scale.x=std::clamp(object.scale.x,0.01f,100.0f);
             object.scale.y=std::clamp(object.scale.y,0.01f,100.0f);
             object.scale.z=std::clamp(object.scale.z,0.01f,100.0f);
             object.material.roughness=std::clamp(object.material.roughness,0.0f,1.0f);
             object.material.metallic=std::clamp(object.material.metallic,0.0f,1.0f);
+            object.rigidBody.mass=std::clamp(object.rigidBody.mass,0.01f,1000000.0f);
+            object.rigidBody.friction=std::clamp(object.rigidBody.friction,0.0f,2.0f);
+            object.rigidBody.restitution=std::clamp(object.rigidBody.restitution,0.0f,1.0f);
+            object.rigidBody.linearDamping=std::clamp(object.rigidBody.linearDamping,0.0f,20.0f);
+            object.rigidBody.gravityScale=std::clamp(object.rigidBody.gravityScale,0.0f,4.0f);
             object.material.baseColor.x=std::clamp(object.material.baseColor.x,0.0f,1.0f);
             object.material.baseColor.y=std::clamp(object.material.baseColor.y,0.0f,1.0f);
             object.material.baseColor.z=std::clamp(object.material.baseColor.z,0.0f,1.0f);
@@ -355,7 +387,12 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
         out<<", roughness="<<o.material.roughness<<", metallic="<<o.material.metallic<<", velocity=";writeVector(out,o.movePerSecond);
         out<<", rotation_speed=";writeVector(out,o.rotatePerSecondDegrees);
         out<<", spin="<<(o.spin?"true":"false")<<", collision="<<(o.collisionEnabled?"true":"false")
-           <<", texture="<<quote(o.textureName)<<"},\n";
+           <<", texture="<<quote(o.textureName)<<", model="<<quote(o.modelPath)
+           <<", body={type="<<quote(bodyTypeName(o.rigidBody.type))
+           <<", mass="<<o.rigidBody.mass<<", friction="<<o.rigidBody.friction
+           <<", restitution="<<o.rigidBody.restitution<<", linear_damping="<<o.rigidBody.linearDamping
+           <<", gravity_scale="<<o.rigidBody.gravityScale
+           <<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")<<"}},\n";
     }
     out<<"  }\n}\n";return out.str();
 }

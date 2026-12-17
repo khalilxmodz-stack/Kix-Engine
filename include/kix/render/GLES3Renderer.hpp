@@ -1,6 +1,7 @@
 #pragma once
 #include "kix/core/SceneDocument.hpp"
 #include "kix/math/Matrix4.hpp"
+#include "kix/assets/ModelImporter.hpp"
 #include <array>
 #include <string>
 #include <unordered_map>
@@ -13,6 +14,7 @@ public:
     GLES3Renderer& operator=(const GLES3Renderer&)=delete;
     bool initialize(std::string* error=nullptr);
     bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
+    bool loadModel(const std::string& name,const ImportedModel& model,std::string* error=nullptr);
     void resize(int width,int height);
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
@@ -36,6 +38,8 @@ public:
     void shutdown() noexcept;
 private:
     struct GpuMesh { unsigned int vao{0},vertexBuffer{0},indexBuffer{0}; int indexCount{0}; };
+    struct GpuModelPrimitive { GpuMesh mesh; Material material{}; int textureIndex{-1}; };
+    struct GpuModel { std::vector<GpuModelPrimitive> primitives; std::vector<unsigned int> textures; };
     bool uploadMesh(GpuMesh& target,const Mesh& mesh);
     void shutdownMesh(GpuMesh& mesh) noexcept;
     bool createEnvironmentMap(std::string* error);
@@ -58,6 +62,7 @@ private:
     int shadowsEnabledLocation_{-1};
     std::array<GpuMesh,4> meshes_{};
     std::unordered_map<std::string,unsigned int> textures_;
+    std::unordered_map<std::string,GpuModel> models_;
     int mvpLocation_{-1},modelLocation_{-1},colorLocation_{-1};
     int roughnessLocation_{-1},metallicLocation_{-1},cameraLocation_{-1};
     Matrix4 projection_{Matrix4::identity()};

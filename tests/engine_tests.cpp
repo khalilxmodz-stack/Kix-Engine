@@ -1,5 +1,9 @@
 #include <kix/Kix.hpp>
 #include <kix/physics/PhysicsWorld.hpp>
+#include <kix/assets/ModelImporter.hpp>
+#include <filesystem>
+#include <fstream>
+#include <cstdint>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -136,7 +140,9 @@ scene = {
     {id=41,type="sphere",name="Lua Player",position={x=0,y=2,z=0},
      rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
      color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
-     collision=true,texture="checker"},
+     collision=true,texture="checker",model="models/car.glb",
+     body={type="dynamic",mass=850,friction=0.8,restitution=0.2,
+           linear_damping=0.1,gravity_scale=1.0,use_gravity=true}},
     {id=42,parent=41,type="plane",name="Floor",position={x=0,y=-1,z=0}}
   }
 }
@@ -169,6 +175,10 @@ end
     CHECK(near(scene.objects[0].material.metallic,0.7f));
     CHECK(scene.objects[0].collisionEnabled);
     CHECK(scene.objects[0].textureName=="checker");
+    CHECK(scene.objects[0].modelPath=="models/car.glb");
+    CHECK(near(scene.objects[0].rigidBody.mass,850.0f));
+    CHECK(near(scene.objects[0].rigidBody.friction,0.8f));
+    CHECK(near(scene.objects[0].rigidBody.restitution,0.2f));
     CHECK(lua.loadScript(gameScript,&error));
     std::array<bool,16> keys{};
     CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,keys,&error));
@@ -185,6 +195,10 @@ end
     CHECK(restored.objects[0].id==scene.objects[0].id);
     CHECK(restored.objects[1].parentId==scene.objects[1].parentId);
     CHECK(restored.objects[0].textureName=="stone");
+    CHECK(restored.objects[0].modelPath=="models/car.glb");
+    CHECK(near(restored.objects[0].rigidBody.mass,850.0f));
+    CHECK(near(restored.objects[0].rigidBody.friction,0.8f));
+    CHECK(near(restored.objects[0].rigidBody.restitution,0.2f));
     CHECK(near(restored.objects[0].position.x,0.2f));
     CHECK(!restored.skyboxEnabled);
     CHECK(!lua.loadScript("function update(\n",&error));
@@ -226,6 +240,137 @@ void testActiveCollision() {
     CHECK(scene.objects[1].position.x-scene.objects[0].position.x>=0.999f);
 }
 
+
+std::vector<std::uint8_t> decodeTestBase64(const std::string& input) {
+    const std::string alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::vector<std::uint8_t> result;
+    unsigned int accumulator=0;
+    int bits=0;
+    for(char c:input) {
+        if(c=='=')break;
+        const auto position=alphabet.find(c);
+        if(position==std::string::npos)continue;
+        accumulator=(accumulator<<6U)|static_cast<unsigned int>(position);
+        bits+=6;
+        if(bits>=8) {
+            bits-=8;
+            result.push_back(static_cast<std::uint8_t>((accumulator>>bits)&0xffU));
+        }
+    }
+    return result;
+}
+
+void testModelImporters() {
+    const auto directory=std::filesystem::temp_directory_path()/"kix_engine_import_tests";
+    std::filesystem::create_directories(directory);
+    std::string error;
+
+    const auto objPath=directory/"triangle.obj";
+    {
+        std::ofstream obj(objPath);
+        obj << "o Triangle\n"
+               "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+               "vt 0 0\nvt 1 0\nvt 0 1\n"
+               "vn 0 0 1\n"
+               "f 1/1/1 2/2/1 3/3/1\n";
+    }
+    kix::ImportedModel objModel;
+    CHECK(kix::ModelImporter::load(objPath.string(),objModel,&error));
+    CHECK(objModel.primitives.size()==1U);
+    CHECK(objModel.primitives[0].mesh.vertices.size()==3U);
+    CHECK(objModel.primitives[0].mesh.indices.size()==3U);
+    CHECK(near(objModel.primitives[0].mesh.vertices[2].v,1.0f));
+
+    const auto binPath=directory/"triangle.bin";
+    {
+        const float positions[]={0,0,0, 1,0,0, 0,1,0};
+        const std::uint16_t indices[]={0,1,2};
+        std::ofstream binary(binPath,std::ios::binary);
+        binary.write(reinterpret_cast<const char*>(positions),sizeof(positions));
+        binary.write(reinterpret_cast<const char*>(indices),sizeof(indices));
+    }
+    const auto gltfPath=directory/"triangle.gltf";
+    {
+        std::ofstream gltf(gltfPath);
+        gltf << R"json({
+          "asset":{"version":"2.0","generator":"Kix importer test"},
+          "buffers":[{"uri":"triangle.bin","byteLength":42}],
+          "bufferViews":[
+            {"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},
+            {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}
+          ],
+          "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
+             "min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}
+          ],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],
+          "nodes":[{"mesh":0}],
+          "scenes":[{"nodes":[0]}],
+          "scene":0
+        })json";
+    }
+    kix::ImportedModel gltfModel;
+    CHECK(kix::ModelImporter::load(gltfPath.string(),gltfModel,&error));
+    CHECK(gltfModel.primitives.size()==1U);
+    CHECK(gltfModel.primitives[0].mesh.vertices.size()==3U);
+    CHECK(gltfModel.primitives[0].mesh.indices.size()==3U);
+
+    const auto pngPath=directory/"pixel.png";
+    const auto png=decodeTestBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+    {
+        std::ofstream image(pngPath,std::ios::binary);
+        image.write(reinterpret_cast<const char*>(png.data()),static_cast<std::streamsize>(png.size()));
+    }
+    kix::ImportedImage decoded;
+    CHECK(kix::ModelImporter::loadImage(pngPath.string(),decoded,&error));
+    CHECK(decoded.width==1&&decoded.height==1);
+    CHECK(decoded.rgba.size()==4U);
+    std::filesystem::remove_all(directory);
+}
+
+void testRigidBodyResponse() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec wall,box;
+    wall.name="Static Wall";
+    wall.position={0.0f,0.0f,0.0f};
+    wall.scale={0.5f,0.5f,0.5f};
+    wall.collisionEnabled=true;
+    wall.rigidBody.type=kix::RigidBodyType::Static;
+    box.name="Bouncing Box";
+    box.position={0.8f,0.0f,0.0f};
+    box.scale={0.5f,0.5f,0.5f};
+    box.collisionEnabled=true;
+    box.rigidBody.restitution=0.8f;
+    CHECK(scene.addObject(wall));
+    CHECK(scene.addObject(box));
+    std::vector<kix::Vector3> velocities(2);
+    velocities[1].x=-4.0f;
+    kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-100.0f);
+    CHECK(scene.objects[1].position.x-scene.objects[0].position.x>=0.999f);
+    CHECK(velocities[1].x>0.0f);
+}
+
+void testCharacterController() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec character,obstacle;
+    character.name="Player";
+    character.position={0.0f,-0.1f,0.0f};
+    character.rigidBody.type=kix::RigidBodyType::Kinematic;
+    CHECK(scene.addObject(character));
+    obstacle.name="Wall";
+    obstacle.position={1.0f,-0.1f,0.0f};
+    obstacle.scale={0.5f,0.5f,0.5f};
+    obstacle.collisionEnabled=true;
+    obstacle.rigidBody.type=kix::RigidBodyType::Static;
+    CHECK(scene.addObject(obstacle));
+    kix::CharacterController controller;
+    for(int i=0;i<5;++i)
+        CHECK(controller.move(scene,scene.objects[0].id,{1.0f,0.0f,0.0f},0.1f,-1.0f));
+    CHECK(scene.objects[0].position.x<=0.13f);
+    CHECK(controller.grounded());
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -239,7 +384,8 @@ void testInvalidArguments() {
 }
 int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
-    testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision(); testInvalidArguments();
+    testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision();
+    testModelImporters(); testRigidBodyResponse(); testCharacterController(); testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";
     return 0;

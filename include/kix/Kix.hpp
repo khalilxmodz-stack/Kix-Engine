@@ -11,3 +11,5 @@
 #include "kix/math/Vector3.hpp"
 #include "kix/render/Mesh.hpp"
 #include "kix/script/LuaRuntime.hpp"
+#include "kix/assets/ModelImporter.hpp"
+#include "kix/physics/PhysicsWorld.hpp"
