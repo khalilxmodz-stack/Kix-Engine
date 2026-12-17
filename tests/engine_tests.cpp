@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdint>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -433,6 +434,195 @@ void testCharacterStepAndSlopeConfiguration() {
     CHECK(controller.grounded());
 }
 
+void testGlbSkinImporterEndToEnd() {
+    const auto directory=std::filesystem::temp_directory_path();
+    const auto gltfPath=directory/"kix_skin_animation_test.gltf";
+    const auto binPath=directory/"kix_skin_animation_test.bin";
+    std::vector<std::uint8_t> binary;
+    const auto append=[&](const void* data,std::size_t size) {
+        const std::size_t offset=binary.size();
+        const auto* bytes=static_cast<const std::uint8_t*>(data);
+        binary.insert(binary.end(),bytes,bytes+size);
+        return offset;
+    };
+    const auto align4=[&]() { while((binary.size()&3U)!=0U)binary.push_back(0U); };
+    const float positions[9]={-0.5f,0.0f,0.0f, 0.5f,0.0f,0.0f, 0.0f,1.0f,0.0f};
+    const std::uint16_t indices[3]={0,1,2};
+    const std::uint16_t joints[12]={0,0,0,0, 0,0,0,0, 0,0,0,0};
+    const float weights[12]={1,0,0,0, 1,0,0,0, 1,0,0,0};
+    const float inverseBind[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    const float times[2]={0,1};
+    const float translations[6]={0,0,0, 0,1,0};
+    const std::size_t positionOffset=append(positions,sizeof(positions));align4();
+    const std::size_t indexOffset=append(indices,sizeof(indices));align4();
+    const std::size_t jointOffset=append(joints,sizeof(joints));align4();
+    const std::size_t weightOffset=append(weights,sizeof(weights));align4();
+    const std::size_t inverseOffset=append(inverseBind,sizeof(inverseBind));align4();
+    const std::size_t timeOffset=append(times,sizeof(times));align4();
+    const std::size_t translationOffset=append(translations,sizeof(translations));
+    {
+        std::ofstream out(binPath,std::ios::binary|std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(binary.data()),static_cast<std::streamsize>(binary.size()));
+        CHECK(out.good());
+    }
+    const std::string json=
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"kix_skin_animation_test.bin\",\"byteLength\":"+std::to_string(binary.size())+"}],"
+        "\"bufferViews\":["
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(positionOffset)+",\"byteLength\":36,\"target\":34962},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(indexOffset)+",\"byteLength\":6,\"target\":34963},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(jointOffset)+",\"byteLength\":24,\"target\":34962},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(weightOffset)+",\"byteLength\":48,\"target\":34962},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(inverseOffset)+",\"byteLength\":64},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(timeOffset)+",\"byteLength\":8},"
+        "{\"buffer\":0,\"byteOffset\":"+std::to_string(translationOffset)+",\"byteLength\":24}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":2,\"componentType\":5123,\"count\":3,\"type\":\"VEC4\"},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"},"
+        "{\"bufferView\":4,\"componentType\":5126,\"count\":1,\"type\":\"MAT4\"},"
+        "{\"bufferView\":5,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":6,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":2,\"WEIGHTS_0\":3},\"indices\":1}]}],"
+        "\"nodes\":[{\"name\":\"RootJoint\"},{\"name\":\"SkinnedMesh\",\"mesh\":0,\"skin\":0}],"
+        "\"skins\":[{\"name\":\"TestSkin\",\"joints\":[0],\"inverseBindMatrices\":4}],"
+        "\"animations\":[{\"name\":\"Lift\",\"samplers\":[{\"input\":5,\"output\":6,\"interpolation\":\"LINEAR\"}],"
+        "\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]}],"
+        "\"scenes\":[{\"nodes\":[0,1]}],\"scene\":0}";
+    {
+        std::ofstream out(gltfPath,std::ios::binary|std::ios::trunc);
+        out<<json;
+        CHECK(out.good());
+    }
+    kix::ImportedModel model;
+    std::string error;
+    const bool loaded=kix::ModelImporter::loadGLTF(gltfPath.string(),model,&error);
+    CHECK(loaded);
+    if(!loaded)std::cerr<<"Skin importer error: "<<error<<'\n';
+    CHECK(model.nodes.size()==2U);
+    CHECK(model.skins.size()==1U);
+    CHECK(model.animations.size()==1U);
+    CHECK(model.primitives.size()==1U);
+    if(!model.primitives.empty()) {
+        CHECK(model.primitives[0].nodeIndex==1);
+        CHECK(model.primitives[0].skinIndex==0);
+        CHECK(near(model.primitives[0].mesh.vertices[0].weights[0],1.0f));
+        CHECK(near(model.primitives[0].mesh.vertices[0].joints[0],0.0f));
+    }
+    std::vector<kix::Matrix4> pose;
+    CHECK(kix::evaluateAnimationPose(model,0U,0.5f,false,pose));
+    if(!pose.empty())CHECK(near(pose[0].transformPoint({}).y,0.5f,1.0e-3f));
+    std::filesystem::remove(gltfPath);
+    std::filesystem::remove(binPath);
+}
+
+void testSkeletalAnimationPose() {
+    kix::ImportedModel model;
+    kix::ImportedNode root;root.name="Root";root.translation={0,0,0};
+    kix::ImportedNode child;child.name="Arm";child.parentIndex=0;child.translation={0,1,0};
+    model.nodes={root,child};
+    kix::ImportedAnimation clip;clip.name="Walk";clip.duration=1.0f;
+    kix::ImportedAnimationChannel translation;
+    translation.nodeIndex=0;translation.target=kix::AnimationTarget::Translation;
+    translation.interpolation=kix::AnimationInterpolation::CubicSpline;
+    translation.components=3;translation.times={0.0f,1.0f};
+    translation.values={0,0,0, 0,0,0, 2,0,0,  0,0,0, 2,0,0, 0,0,0};
+    clip.channels.push_back(translation);
+    kix::ImportedAnimationChannel rotation;
+    rotation.nodeIndex=1;rotation.target=kix::AnimationTarget::Rotation;
+    rotation.interpolation=kix::AnimationInterpolation::Linear;rotation.components=4;
+    rotation.times={0.0f,1.0f};
+    rotation.values={0,0,0,1,  0,0,1,0};
+    clip.channels.push_back(rotation);
+    model.animations.push_back(clip);
+    std::vector<kix::Matrix4> pose;
+    CHECK(kix::evaluateAnimationPose(model,0U,0.5f,false,pose));
+    CHECK(pose.size()==2U);
+    const kix::Vector3 rootPosition=pose[0].transformPoint({});
+    CHECK(near(rootPosition.x,1.25f,1.0e-3f));
+    const kix::Vector3 childPosition=pose[1].transformPoint({});
+    CHECK(near(childPosition.x,1.25f,1.0e-3f));
+    CHECK(near(childPosition.y,1.0f,1.0e-3f));
+    const kix::Vector3 rotated=pose[1].transformDirection({1,0,0});
+    CHECK(std::abs(rotated.x)<1.0e-3f);
+    CHECK(std::abs(rotated.y)>0.99f);
+    CHECK(kix::evaluateAnimationPose(model,0U,2.5f,true,pose));
+    CHECK(near(pose[0].transformPoint({}).x,1.25f,1.0e-3f));
+
+    kix::Matrix4 transform=kix::Matrix4::translation({2,3,4})*
+        kix::Matrix4::rotation(kix::Quaternion::fromAxisAngle({0,1,0},0.7f))*
+        kix::Matrix4::scaling({2,3,4});
+    kix::Matrix4 inverse;
+    CHECK(transform.inverse(inverse));
+    const kix::Vector3 point{1.5f,-2.0f,0.25f};
+    const kix::Vector3 restored=inverse.transformPoint(transform.transformPoint(point));
+    CHECK(near(restored.x,point.x,1.0e-3f));
+    CHECK(near(restored.y,point.y,1.0e-3f));
+    CHECK(near(restored.z,point.z,1.0e-3f));
+}
+
+void testTriangleCityCollisionAndCcd() {
+    kix::Mesh wallMesh;
+    wallMesh.vertices={
+        {{0,-2,-2},{1,0,0},0,0},{{0,2,-2},{1,0,0},0,1},
+        {{0,2,2},{1,0,0},1,1},{{0,-2,2},{1,0,0},1,0}
+    };
+    wallMesh.indices={0,1,2,0,2,3};
+    const auto bvh=kix::PhysicsWorld::buildTriangleMesh(wallMesh);
+    CHECK(static_cast<bool>(bvh));
+    CHECK(bvh&&!bvh->bvh.empty());
+
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec city;
+    city.name="CityWall";city.type=kix::PrimitiveType::Cube;
+    city.rigidBody.type=kix::RigidBodyType::Static;
+    city.rigidBody.shape=kix::CollisionShape::TriangleMesh;
+    city.collisionEnabled=true;city.collisionMesh=bvh;
+    CHECK(scene.addObject(city));
+
+    kix::SceneObjectSpec projectile;
+    projectile.name="FastSphere";projectile.type=kix::PrimitiveType::Sphere;
+    projectile.position={-5,0,0};projectile.scale={1,1,1};
+    projectile.rigidBody.type=kix::RigidBodyType::Dynamic;
+    projectile.rigidBody.shape=kix::CollisionShape::Sphere;
+    projectile.rigidBody.colliderRadius=0.2f;projectile.rigidBody.mass=1.0f;
+    projectile.rigidBody.useGravity=false;projectile.rigidBody.linearDamping=0.0f;
+    projectile.rigidBody.restitution=0.0f;projectile.rigidBody.friction=0.0f;
+    projectile.rigidBody.continuousCollision=true;projectile.rigidBody.ccdMotionThreshold=0.01f;
+    projectile.collisionEnabled=true;
+    CHECK(scene.addObject(projectile));
+    std::vector<kix::Vector3> velocity(scene.objects.size());
+    velocity[1]={600.0f,0,0};
+    kix::PhysicsWorld::step(scene,velocity,1.0f/60.0f,-100.0f);
+    CHECK(scene.objects[1].position.x<-0.19f);
+    CHECK(std::abs(velocity[1].x)<1.0f);
+
+    kix::Mesh floorMesh;
+    floorMesh.vertices={
+        {{-5,0,-5},{0,1,0},0,0},{{5,0,-5},{0,1,0},1,0},
+        {{5,0,5},{0,1,0},1,1},{{-5,0,5},{0,1,0},0,1}
+    };
+    floorMesh.indices={0,2,1,0,3,2};
+    kix::SceneDocument floorScene;
+    kix::SceneObjectSpec cityFloor;cityFloor.name="Road";
+    cityFloor.rigidBody.type=kix::RigidBodyType::Static;
+    cityFloor.rigidBody.shape=kix::CollisionShape::TriangleMesh;
+    cityFloor.collisionEnabled=true;
+    cityFloor.collisionMesh=kix::PhysicsWorld::buildTriangleMesh(floorMesh);
+    CHECK(floorScene.addObject(cityFloor));
+    kix::SceneObjectSpec falling;falling.name="CarBody";
+    falling.position={0,0.25f,0};falling.scale={0.3f,0.3f,0.3f};
+    falling.rigidBody.type=kix::RigidBodyType::Dynamic;
+    falling.rigidBody.shape=kix::CollisionShape::Sphere;
+    falling.rigidBody.colliderRadius=0.3f;falling.rigidBody.useGravity=false;
+    falling.collisionEnabled=true;
+    CHECK(floorScene.addObject(falling));
+    std::vector<kix::Vector3> still(floorScene.objects.size());
+    kix::PhysicsWorld::step(floorScene,still,1.0f/60.0f,-100.0f);
+    CHECK(floorScene.objects[1].position.y>0.29f);
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -449,6 +639,9 @@ int main() {
     testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision();
     testModelImporters(); testRigidBodyResponse(); testCharacterController();
     testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testCharacterStepAndSlopeConfiguration();
+    testGlbSkinImporterEndToEnd();
+    testSkeletalAnimationPose();
+    testTriangleCityCollisionAndCcd();
     testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";

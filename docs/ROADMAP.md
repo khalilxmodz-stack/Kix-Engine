@@ -15,17 +15,19 @@ The target is one mobile open-world driving/action game. Work is prioritized aro
 - [x] Android test-scene wiring: joystick/keyboard driving controls feed the native vehicle runtime.
 
 ## Next physics work
-- [ ] Triangle mesh and convex-hull collision, with cooking/cache for static environment geometry.
-- [ ] Continuous collision detection and robust time-of-impact handling for fast bodies.
+- [x] Static concave triangle-mesh collision with a BVH, mesh-local queries and box/sphere/capsule triangle contacts.
+- [x] Conservative continuous collision detection against static sphere, box, plane and triangle-mesh obstacles, including the vehicle chassis.
+- [ ] Convex-hull collision and exact swept OBB/capsule time-of-impact queries.
 - [ ] Contact manifolds with multiple points, warm starting and iterative solver passes.
 - [ ] Full friction tensor, rolling resistance, angular constraints and stable stacking.
 - [ ] Wheel raycasts against arbitrary scene geometry and heightfield terrain.
 - [ ] Wheel rotational inertia, tire slip curves, combined slip, relaxation and load sensitivity.
 - [ ] Engine torque curve, gearbox, differential, ABS and traction control.
-- [ ] Character sweep tests, proper capsule-vs-triangle movement, stable slopes and step-down.
+- [ ] Exact swept-capsule-vs-triangle character movement, stable slopes and step-down.
 - [ ] Collision layers, triggers, raycasts, shape casts and debug visualizers.
 
 ## Rendering
+- [x] glTF skeletal skinning with four influences per vertex and a GPU joint palette.
 - [ ] Screen-space reflections with depth/normal/material buffers and mobile quality tiers.
 - [x] Dynamic 96×96 scene-captured vehicle cubemap probe, updated one face per frame.
 - [ ] Probe grids, multi-probe blending and moving-object probe updates.

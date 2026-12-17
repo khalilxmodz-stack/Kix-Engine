@@ -237,8 +237,9 @@ Vector3 transformNormal(const float* m, const Vector3& n) {
                    m[2] * n.x + m[6] * n.y + m[10] * n.z}.normalized();
 }
 
-bool importGltfPrimitive(const cgltf_primitive& primitive, const float* transform,
-                         ImportedModel& output, std::string* error) {
+bool importGltfPrimitive(const cgltf_primitive& primitive,const float* transform,
+                         int nodeIndex,int skinIndex,std::size_t skinJointCount,
+                         ImportedModel& output,std::string* error) {
     if (primitive.type != cgltf_primitive_type_triangles &&
         primitive.type != cgltf_primitive_type_triangle_strip &&
         primitive.type != cgltf_primitive_type_triangle_fan) return true;
@@ -246,12 +247,16 @@ bool importGltfPrimitive(const cgltf_primitive& primitive, const float* transfor
     const cgltf_accessor* positions = nullptr;
     const cgltf_accessor* normals = nullptr;
     const cgltf_accessor* texcoords = nullptr;
+    const cgltf_accessor* joints = nullptr;
+    const cgltf_accessor* weights = nullptr;
     for (cgltf_size i = 0; i < primitive.attributes_count; ++i) {
         const auto& attribute = primitive.attributes[i];
         if (attribute.index != 0) continue;
         if (attribute.type == cgltf_attribute_type_position) positions = attribute.data;
         else if (attribute.type == cgltf_attribute_type_normal) normals = attribute.data;
         else if (attribute.type == cgltf_attribute_type_texcoord) texcoords = attribute.data;
+        else if (attribute.type == cgltf_attribute_type_joints) joints = attribute.data;
+        else if (attribute.type == cgltf_attribute_type_weights) weights = attribute.data;
     }
     if (!positions || positions->type != cgltf_type_vec3 || positions->count == 0 ||
         positions->count > 2U * 1024U * 1024U) {
@@ -272,6 +277,22 @@ bool importGltfPrimitive(const cgltf_primitive& primitive, const float* transfor
         if (cgltf_accessor_unpack_floats(normals, normalValues.data(), normalValues.size()) !=
             normalValues.size()) normalValues.clear();
     }
+    std::vector<float> jointValues, weightValues;
+    if (skinIndex >= 0) {
+        if (!joints || !weights || joints->type != cgltf_type_vec4 ||
+            weights->type != cgltf_type_vec4 || joints->count != vertexCount ||
+            weights->count != vertexCount || skinJointCount == 0U || skinJointCount > 256U) {
+            setError(error, "Skinned glTF primitive requires matching JOINTS_0/WEIGHTS_0 and 1..256 skin joints");
+            return false;
+        }
+        jointValues.resize(vertexCount * 4U);
+        weightValues.resize(vertexCount * 4U);
+        if (cgltf_accessor_unpack_floats(joints,jointValues.data(),jointValues.size()) != jointValues.size() ||
+            cgltf_accessor_unpack_floats(weights,weightValues.data(),weightValues.size()) != weightValues.size()) {
+            setError(error,"Could not unpack glTF skin vertex attributes");
+            return false;
+        }
+    }
     std::vector<float> uvValues;
     if (texcoords && texcoords->type == cgltf_type_vec2 && texcoords->count == vertexCount) {
         uvValues.resize(vertexCount * 2U);
@@ -291,7 +312,30 @@ bool importGltfPrimitive(const cgltf_primitive& primitive, const float* transfor
         }
         const float u = uvValues.empty() ? 0.0f : uvValues[i * 2U];
         const float v = uvValues.empty() ? 0.0f : uvValues[i * 2U + 1U];
-        mesh.vertices.push_back({transformPoint(transform, p), transformNormal(transform, normal), u, v});
+        Vertex vertex;
+        const bool skinned=skinIndex>=0;
+        vertex.position=skinned?p:transformPoint(transform,p);
+        vertex.normal=skinned?normal.normalized():transformNormal(transform,normal);
+        vertex.u=u;vertex.v=v;
+        if(skinned) {
+            float totalWeight=0.0f;
+            for(std::size_t influence=0;influence<4U;++influence) {
+                const float rawJoint=jointValues[i*4U+influence];
+                const float rawWeight=weightValues[i*4U+influence];
+                if(!std::isfinite(rawJoint)||!std::isfinite(rawWeight)||rawWeight<0.0f||
+                   rawJoint<0.0f||rawJoint>static_cast<float>(skinJointCount-1U)||
+                   std::abs(rawJoint-std::round(rawJoint))>0.001f) {
+                    setError(error,"glTF skin contains an invalid joint index or vertex weight");
+                    return false;
+                }
+                vertex.joints[influence]=rawJoint;
+                vertex.weights[influence]=rawWeight;
+                totalWeight+=rawWeight;
+            }
+            if(totalWeight<=1.0e-8f) { vertex.joints[0]=0.0f;vertex.weights[0]=1.0f; }
+            else for(float& weight:vertex.weights) weight/=totalWeight;
+        }
+        mesh.vertices.push_back(vertex);
     }
 
     std::vector<std::uint32_t> sourceIndices;
@@ -336,7 +380,7 @@ bool importGltfPrimitive(const cgltf_primitive& primitive, const float* transfor
         setError(error, "glTF primitive contains no triangle geometry");
         return false;
     }
-    output.primitives.push_back({std::move(mesh), 0U});
+    output.primitives.push_back({std::move(mesh),0U,nodeIndex,skinIndex});
     return true;
 }
 
@@ -513,6 +557,140 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
     ImportedModel parsed;
     parsed.sourcePath = path;
     const std::filesystem::path parent = std::filesystem::path(path).parent_path();
+
+    parsed.nodes.reserve(data->nodes_count);
+    for(cgltf_size i=0;i<data->nodes_count;++i) {
+        const cgltf_node& source=data->nodes[i];
+        ImportedNode node;
+        node.name=source.name?source.name:("Node "+std::to_string(i));
+        node.translation=source.has_translation?Vector3{source.translation[0],source.translation[1],source.translation[2]}:Vector3{};
+        node.rotation=source.has_rotation?Quaternion{source.rotation[0],source.rotation[1],source.rotation[2],source.rotation[3]}.normalized():Quaternion{};
+        node.scale=source.has_scale?Vector3{source.scale[0],source.scale[1],source.scale[2]}:Vector3{1,1,1};
+        node.hasMatrix=source.has_matrix!=0;
+        float local[16];
+        cgltf_node_transform_local(&source,local);
+        for(int k=0;k<16;++k) node.matrix.data()[k]=local[k];
+        if(source.parent) {
+            const std::ptrdiff_t parentIndex=source.parent-data->nodes;
+            if(parentIndex<0||static_cast<cgltf_size>(parentIndex)>=data->nodes_count) {
+                setError(error,"glTF node parent pointer is outside the node array");
+                freeData();
+                return false;
+            }
+            node.parentIndex=static_cast<int>(parentIndex);
+        }
+        parsed.nodes.push_back(std::move(node));
+    }
+
+    parsed.skins.reserve(data->skins_count);
+    for(cgltf_size i=0;i<data->skins_count;++i) {
+        const cgltf_skin& source=data->skins[i];
+        if(source.joints_count==0||source.joints_count>256U) {
+            setError(error,"glTF skin joint count must be between 1 and 256 for mobile GPU skinning");
+            freeData();
+            return false;
+        }
+        ImportedSkin skin;
+        skin.name=source.name?source.name:("Skin "+std::to_string(i));
+        skin.joints.reserve(source.joints_count);
+        for(cgltf_size j=0;j<source.joints_count;++j) {
+            const std::ptrdiff_t index=source.joints[j]-data->nodes;
+            if(index<0||static_cast<cgltf_size>(index)>=data->nodes_count) {
+                setError(error,"glTF skin references a joint outside the node array");
+                freeData();
+                return false;
+            }
+            skin.joints.push_back(static_cast<std::uint32_t>(index));
+        }
+        skin.inverseBindMatrices.assign(source.joints_count,Matrix4::identity());
+        if(source.inverse_bind_matrices) {
+            std::vector<float> matrices(source.joints_count*16U);
+            if(source.inverse_bind_matrices->type!=cgltf_type_mat4||
+               source.inverse_bind_matrices->count!=source.joints_count||
+               cgltf_accessor_unpack_floats(source.inverse_bind_matrices,matrices.data(),matrices.size())!=matrices.size()) {
+                setError(error,"glTF inverse bind matrix accessor is invalid");
+                freeData();
+                return false;
+            }
+            for(cgltf_size j=0;j<source.joints_count;++j)
+                for(std::size_t k=0;k<16U;++k)
+                    skin.inverseBindMatrices[j].data()[k]=matrices[static_cast<std::size_t>(j)*16U+k];
+        }
+        parsed.skins.push_back(std::move(skin));
+    }
+
+    parsed.animations.reserve(data->animations_count);
+    for(cgltf_size i=0;i<data->animations_count;++i) {
+        const cgltf_animation& source=data->animations[i];
+        ImportedAnimation animation;
+        animation.name=source.name?source.name:("Animation "+std::to_string(i));
+        for(cgltf_size c=0;c<source.channels_count;++c) {
+            const cgltf_animation_channel& sourceChannel=source.channels[c];
+            if(!sourceChannel.target_node||!sourceChannel.sampler||!sourceChannel.sampler->input||
+               !sourceChannel.sampler->output) continue;
+            const std::ptrdiff_t nodeIndex=sourceChannel.target_node-data->nodes;
+            if(nodeIndex<0||static_cast<cgltf_size>(nodeIndex)>=data->nodes_count) continue;
+            ImportedAnimationChannel channel;
+            channel.nodeIndex=static_cast<std::uint32_t>(nodeIndex);
+            if(sourceChannel.target_path==cgltf_animation_path_type_translation) {
+                channel.target=AnimationTarget::Translation;channel.components=3U;
+            } else if(sourceChannel.target_path==cgltf_animation_path_type_rotation) {
+                channel.target=AnimationTarget::Rotation;channel.components=4U;
+            } else if(sourceChannel.target_path==cgltf_animation_path_type_scale) {
+                channel.target=AnimationTarget::Scale;channel.components=3U;
+            } else {
+                // Morph-weight animation requires a separate morph-target pipeline.
+                continue;
+            }
+            const cgltf_animation_sampler& sampler=*sourceChannel.sampler;
+            if(sampler.input->type!=cgltf_type_scalar||sampler.input->count==0||
+               sampler.input->count>100000U) {
+                setError(error,"glTF animation input accessor is invalid or too large");
+                freeData();
+                return false;
+            }
+            channel.times.resize(sampler.input->count);
+            if(cgltf_accessor_unpack_floats(sampler.input,channel.times.data(),channel.times.size())!=channel.times.size()) {
+                setError(error,"Could not read glTF animation key times");
+                freeData();
+                return false;
+            }
+            for(std::size_t k=0;k<channel.times.size();++k) {
+                if(!std::isfinite(channel.times[k])||channel.times[k]<0.0f||
+                   (k>0&&channel.times[k]<=channel.times[k-1])) {
+                    setError(error,"glTF animation key times must be finite, non-negative and sorted");
+                    freeData();
+                    return false;
+                }
+            }
+            channel.interpolation=sampler.interpolation==cgltf_interpolation_type_step?
+                AnimationInterpolation::Step:(sampler.interpolation==cgltf_interpolation_type_cubic_spline?
+                AnimationInterpolation::CubicSpline:AnimationInterpolation::Linear);
+            const std::size_t multiplier=channel.interpolation==AnimationInterpolation::CubicSpline?3U:1U;
+            const std::size_t expected=channel.times.size()*channel.components*multiplier;
+            const cgltf_type expectedType=channel.components==4U?cgltf_type_vec4:cgltf_type_vec3;
+            if(sampler.output->type!=expectedType||
+               sampler.output->count*static_cast<std::size_t>(cgltf_num_components(sampler.output->type))!=expected) {
+                setError(error,"glTF animation output accessor does not match the target path and key count");
+                freeData();
+                return false;
+            }
+            channel.values.resize(expected);
+            if(cgltf_accessor_unpack_floats(sampler.output,channel.values.data(),channel.values.size())!=channel.values.size()) {
+                setError(error,"Could not read glTF animation output values");
+                freeData();
+                return false;
+            }
+            for(float value:channel.values) if(!std::isfinite(value)) {
+                setError(error,"glTF animation contains a non-finite key value");
+                freeData();
+                return false;
+            }
+            animation.duration=std::max(animation.duration,channel.times.back());
+            animation.channels.push_back(std::move(channel));
+        }
+        parsed.animations.push_back(std::move(animation));
+    }
     parsed.images.reserve(data->images_count);
     for (cgltf_size i = 0; i < data->images_count; ++i) {
         const cgltf_image& image = data->images[i];
@@ -576,7 +754,21 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         cgltf_node_transform_world(&node, world);
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
             const std::size_t before = parsed.primitives.size();
-            if (!importGltfPrimitive(node.mesh->primitives[p], world, parsed, error)) {
+            int skinIndex=-1;
+            std::size_t skinJointCount=0U;
+            if(node.skin) {
+                const std::ptrdiff_t candidate=node.skin-data->skins;
+                if(candidate<0||static_cast<cgltf_size>(candidate)>=data->skins_count) {
+                    setError(error,"glTF mesh node references a skin outside the skin array");
+                    freeData();
+                    return false;
+                }
+                skinIndex=static_cast<int>(candidate);
+                skinJointCount=node.skin->joints_count;
+            }
+            if (!importGltfPrimitive(node.mesh->primitives[p],world,
+                                     skinIndex>=0?static_cast<int>(n):-1,skinIndex,skinJointCount,
+                                     parsed,error)) {
                 freeData();
                 return false;
             }
@@ -596,7 +788,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         for (cgltf_size m = 0; m < data->meshes_count; ++m) {
             for (cgltf_size p = 0; p < data->meshes[m].primitives_count; ++p) {
                 const std::size_t before = parsed.primitives.size();
-                if (!importGltfPrimitive(data->meshes[m].primitives[p], identity, parsed, error)) {
+                if (!importGltfPrimitive(data->meshes[m].primitives[p],identity,-1,-1,0U,parsed,error)) {
                     freeData();
                     return false;
                 }
@@ -613,7 +805,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
     }
     freeData();
     if (!importedAny) {
-        setError(error, "glTF/GLB contains no supported static triangle meshes: " + path);
+        setError(error, "glTF/GLB contains no supported triangle meshes: " + path);
         return false;
     }
     output = std::move(parsed);

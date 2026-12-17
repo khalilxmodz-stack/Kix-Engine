@@ -37,7 +37,7 @@ add_library(kix_core STATIC
     src/kix/core/Engine.cpp src/kix/core/Node.cpp
     src/kix/core/LegacySceneImporter.cpp src/kix/physics/PhysicsWorld.cpp
     src/kix/script/LuaRuntime.cpp src/kix/render/Mesh.cpp
-    src/kix/assets/ModelImporter.cpp src/kix/assets/cgltf_impl.c
+    src/kix/assets/ModelImporter.cpp src/kix/assets/Animation.cpp src/kix/assets/cgltf_impl.c
     src/kix/assets/stb_image_impl.cpp)
 add_library(Kix::Core ALIAS kix_core)
 target_include_directories(kix_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>

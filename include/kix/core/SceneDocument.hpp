@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,7 +12,18 @@ namespace kix {
 using SceneObjectId = std::uint32_t;
 inline constexpr SceneObjectId invalidSceneObjectId = 0;
 enum class RigidBodyType : std::uint8_t { Static = 0, Dynamic = 1, Kinematic = 2 };
-enum class CollisionShape : std::uint8_t { Box = 0, Sphere = 1, Capsule = 2, Plane = 3 };
+enum class CollisionShape : std::uint8_t { Box = 0, Sphere = 1, Capsule = 2, Plane = 3, TriangleMesh = 4 };
+
+struct CollisionBvhNode {
+    Vector3 minimum{},maximum{};
+    std::uint32_t left{0},right{0},firstTriangle{0},triangleCount{0};
+};
+struct CollisionMeshData {
+    std::vector<Vector3> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> triangleOrder;
+    std::vector<CollisionBvhNode> bvh;
+};
 
 struct RigidBody {
     CollisionShape shape{CollisionShape::Box};
@@ -26,6 +38,8 @@ struct RigidBody {
     float angularDamping{0.08f};
     Vector3 angularVelocity{};
     bool useGravity{true};
+    bool continuousCollision{true};
+    float ccdMotionThreshold{0.20f};
 };
 
 struct SceneObjectSpec {
@@ -40,6 +54,8 @@ struct SceneObjectSpec {
     std::string textureName;
     std::string modelPath;
     RigidBody rigidBody{};
+    // Runtime-only concave static geometry; deliberately omitted from Lua scene saves.
+    std::shared_ptr<const CollisionMeshData> collisionMesh;
 };
 struct KeyMapButton { std::string keyName{"KEY_A"}; float x{0.62f},y{0.62f}; };
 struct SceneDocument {

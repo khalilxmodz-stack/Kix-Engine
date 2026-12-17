@@ -1,6 +1,7 @@
 #pragma once
 #include "kix/math/Vector3.hpp"
 #include <cmath>
+#include <algorithm>
 #include <stdexcept>
 namespace kix {
 struct Quaternion {
@@ -19,6 +20,20 @@ struct Quaternion {
         const auto qy=fromAxisAngle({0,1,0},r.y);
         const auto qz=fromAxisAngle({0,0,1},r.z);
         return (qz*qy*qx).normalized();
+    }
+    static Quaternion slerp(const Quaternion& from,const Quaternion& to,float t) noexcept {
+        Quaternion a=from.normalized(),b=to.normalized();
+        float cosine=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w;
+        if(cosine<0.0f) { b={-b.x,-b.y,-b.z,-b.w}; cosine=-cosine; }
+        t=std::clamp(t,0.0f,1.0f);
+        if(cosine>0.9995f)
+            return Quaternion{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,
+                              a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t}.normalized();
+        const float angle=std::acos(std::clamp(cosine,-1.0f,1.0f));
+        const float sine=std::sin(angle);
+        const float wa=std::sin((1.0f-t)*angle)/sine,wb=std::sin(t*angle)/sine;
+        return Quaternion{a.x*wa+b.x*wb,a.y*wa+b.y*wb,
+                          a.z*wa+b.z*wb,a.w*wa+b.w*wb}.normalized();
     }
     float lengthSquared() const noexcept { return x*x+y*y+z*z+w*w; }
     Quaternion normalized() const noexcept {

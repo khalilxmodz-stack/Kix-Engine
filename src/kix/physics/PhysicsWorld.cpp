@@ -2,6 +2,8 @@
 #include "kix/math/Quaternion.hpp"
 #include <algorithm>
 #include <array>
+#include <numeric>
+#include <memory>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -19,6 +21,7 @@ Vector3 clampPoint(const Vector3& p,const Vector3& h) noexcept {
     return {std::clamp(p.x,-h.x,h.x),std::clamp(p.y,-h.y,h.y),std::clamp(p.z,-h.z,h.z)};
 }
 bool plane(const SceneObjectSpec& o) noexcept {
+    if(o.rigidBody.shape==CollisionShape::TriangleMesh)return false;
     return o.rigidBody.shape==CollisionShape::Plane||o.type==PrimitiveType::Plane;
 }
 Vector3 half(const SceneObjectSpec& o) noexcept {
@@ -27,7 +30,10 @@ Vector3 half(const SceneObjectSpec& o) noexcept {
 }
 Vector3 up(const SceneObjectSpec& o) noexcept { return rotationOf(o).rotate({0,1,0}).normalized(); }
 float radius(const SceneObjectSpec& o) noexcept {
-    return o.rigidBody.colliderRadius*std::max(std::abs(o.scale.x),std::abs(o.scale.z));
+    const float horizontal=std::max(std::abs(o.scale.x),std::abs(o.scale.z));
+    const float scale=o.rigidBody.shape==CollisionShape::Sphere?
+        std::max(horizontal,std::abs(o.scale.y)):horizontal;
+    return o.rigidBody.colliderRadius*scale;
 }
 float segment(const SceneObjectSpec& o) noexcept {
     const float r=radius(o);
@@ -35,7 +41,8 @@ float segment(const SceneObjectSpec& o) noexcept {
 }
 Vector3 basis(const SceneObjectSpec& o,int i) noexcept { return rotationOf(o).rotate(axis(i)).normalized(); }
 float invMass(const SceneObjectSpec& o) noexcept {
-    return plane(o)||o.rigidBody.type!=RigidBodyType::Dynamic?0.0f:1.0f/std::max(0.01f,o.rigidBody.mass);
+    return plane(o)||o.rigidBody.shape==CollisionShape::TriangleMesh||
+           o.rigidBody.type!=RigidBodyType::Dynamic?0.0f:1.0f/std::max(0.01f,o.rigidBody.mass);
 }
 Vector3 invInertia(const SceneObjectSpec& o,const Vector3& torque) noexcept {
     if(invMass(o)<=0)return {};
@@ -63,7 +70,49 @@ Vector3 support(const SceneObjectSpec& o,const Vector3& d) noexcept {
     return p;
 }
 struct Aabb{Vector3 lo{},hi{};};
+bool aabbOverlaps(const Aabb& a,const Aabb& b) noexcept {
+    return a.lo.x<=b.hi.x&&a.hi.x>=b.lo.x&&a.lo.y<=b.hi.y&&a.hi.y>=b.lo.y&&
+           a.lo.z<=b.hi.z&&a.hi.z>=b.lo.z;
+}
+Vector3 meshLocalToWorld(const SceneObjectSpec& mesh,const Vector3& p) noexcept {
+    return mesh.position+rotationOf(mesh).rotate({p.x*mesh.scale.x,p.y*mesh.scale.y,p.z*mesh.scale.z});
+}
+Vector3 meshWorldToLocal(const SceneObjectSpec& mesh,const Vector3& p) noexcept {
+    const Quaternion q=rotationOf(mesh),inverse{-q.x,-q.y,-q.z,q.w};
+    const Vector3 v=inverse.rotate(p-mesh.position);
+    return {v.x/std::max(0.0001f,std::abs(mesh.scale.x))*(mesh.scale.x<0?-1.0f:1.0f),
+            v.y/std::max(0.0001f,std::abs(mesh.scale.y))*(mesh.scale.y<0?-1.0f:1.0f),
+            v.z/std::max(0.0001f,std::abs(mesh.scale.z))*(mesh.scale.z<0?-1.0f:1.0f)};
+}
+Aabb transformedAabb(const SceneObjectSpec& object,const Aabb& local) noexcept {
+    Aabb world{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()},
+               {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
+    for(int mask=0;mask<8;++mask) {
+        const Vector3 p{(mask&1)?local.hi.x:local.lo.x,(mask&2)?local.hi.y:local.lo.y,
+                        (mask&4)?local.hi.z:local.lo.z};
+        const Vector3 w=meshLocalToWorld(object,p);
+        world.lo.x=std::min(world.lo.x,w.x);world.lo.y=std::min(world.lo.y,w.y);world.lo.z=std::min(world.lo.z,w.z);
+        world.hi.x=std::max(world.hi.x,w.x);world.hi.y=std::max(world.hi.y,w.y);world.hi.z=std::max(world.hi.z,w.z);
+    }
+    return world;
+}
+Aabb worldAabbToMeshLocal(const SceneObjectSpec& mesh,const Aabb& world) noexcept {
+    Aabb local{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()},
+               {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
+    for(int mask=0;mask<8;++mask) {
+        const Vector3 p{(mask&1)?world.hi.x:world.lo.x,(mask&2)?world.hi.y:world.lo.y,
+                        (mask&4)?world.hi.z:world.lo.z};
+        const Vector3 v=meshWorldToLocal(mesh,p);
+        local.lo.x=std::min(local.lo.x,v.x);local.lo.y=std::min(local.lo.y,v.y);local.lo.z=std::min(local.lo.z,v.z);
+        local.hi.x=std::max(local.hi.x,v.x);local.hi.y=std::max(local.hi.y,v.y);local.hi.z=std::max(local.hi.z,v.z);
+    }
+    return local;
+}
 Aabb bounds(const SceneObjectSpec& o) noexcept {
+    if(o.rigidBody.shape==CollisionShape::TriangleMesh&&o.collisionMesh&&!o.collisionMesh->bvh.empty()) {
+        const auto& root=o.collisionMesh->bvh.front();
+        return transformedAabb(o,{root.minimum,root.maximum});
+    }
     if(o.rigidBody.shape==CollisionShape::Sphere){const float r=radius(o);const Vector3 e{r,r,r};return{o.position-e,o.position+e};}
     if(o.rigidBody.shape==CollisionShape::Capsule){
         const Vector3 e=absolute(up(o))*segment(o)+Vector3{radius(o),radius(o),radius(o)};
@@ -178,7 +227,167 @@ bool shapePlane(const SceneObjectSpec& s,const SceneObjectSpec& p,Contact& c) no
     const float d=Vector3::dot(s.position-p.position,n)-planeSupport(s,n);if(d>=0)return false;
     c.normal=-n;c.depth=-d;c.point=s.position-n*planeSupport(s,n);return true;
 }
+bool triangleAabb(const CollisionMeshData& mesh,std::uint32_t triangle,Aabb& out) noexcept {
+    const std::size_t offset=static_cast<std::size_t>(triangle)*3U;
+    if(offset+2U>=mesh.indices.size())return false;
+    const Vector3 a=mesh.vertices[mesh.indices[offset]],b=mesh.vertices[mesh.indices[offset+1U]],
+                  c=mesh.vertices[mesh.indices[offset+2U]];
+    out.lo={std::min({a.x,b.x,c.x}),std::min({a.y,b.y,c.y}),std::min({a.z,b.z,c.z})};
+    out.hi={std::max({a.x,b.x,c.x}),std::max({a.y,b.y,c.y}),std::max({a.z,b.z,c.z})};
+    return true;
+}
+Vector3 closestPointTriangle(const Vector3& p,const Vector3& a,const Vector3& b,const Vector3& c) noexcept {
+    const Vector3 ab=b-a,ac=c-a,ap=p-a;
+    const float d1=Vector3::dot(ab,ap),d2=Vector3::dot(ac,ap);
+    if(d1<=0.0f&&d2<=0.0f)return a;
+    const Vector3 bp=p-b;const float d3=Vector3::dot(ab,bp),d4=Vector3::dot(ac,bp);
+    if(d3>=0.0f&&d4<=d3)return b;
+    const float vc=d1*d4-d3*d2;
+    if(vc<=0.0f&&d1>=0.0f&&d3<=0.0f)return a+ab*(d1/(d1-d3));
+    const Vector3 cp=p-c;const float d5=Vector3::dot(ab,cp),d6=Vector3::dot(ac,cp);
+    if(d6>=0.0f&&d5<=d6)return c;
+    const float vb=d5*d2-d1*d6;
+    if(vb<=0.0f&&d2>=0.0f&&d6<=0.0f)return a+ac*(d2/(d2-d6));
+    const float va=d3*d6-d5*d4;
+    if(va<=0.0f&&(d4-d3)>=0.0f&&(d5-d6)>=0.0f)
+        return b+(c-b)*((d4-d3)/((d4-d3)+(d5-d6)));
+    const float denom=1.0f/std::max(1.0e-12f,va+vb+vc);
+    return a+ab*(vb*denom)+ac*(vc*denom);
+}
+void queryTriangleBvh(const CollisionMeshData& mesh,const Aabb& query,std::vector<std::uint32_t>& result) {
+    result.clear();
+    if(mesh.bvh.empty())return;
+    std::vector<std::uint32_t> stack{0U};
+    while(!stack.empty()) {
+        const std::uint32_t index=stack.back();stack.pop_back();
+        if(index>=mesh.bvh.size())continue;
+        const CollisionBvhNode& node=mesh.bvh[index];
+        if(!aabbOverlaps({node.minimum,node.maximum},query))continue;
+        if(node.triangleCount>0U) {
+            for(std::uint32_t i=0;i<node.triangleCount;++i) {
+                const std::size_t at=static_cast<std::size_t>(node.firstTriangle)+i;
+                if(at<mesh.triangleOrder.size())result.push_back(mesh.triangleOrder[at]);
+            }
+        } else {
+            stack.push_back(node.left);stack.push_back(node.right);
+        }
+    }
+}
+bool closestSegmentTriangle(const Vector3& p0,const Vector3& p1,const Vector3& a,const Vector3& b,const Vector3& c,
+                            Vector3& onSegment,Vector3& onTriangle) noexcept {
+    float best=std::numeric_limits<float>::max();
+    const auto test=[&](const Vector3& s,const Vector3& t) {
+        const float d=(s-t).lengthSquared();
+        if(d<best){best=d;onSegment=s;onTriangle=t;}
+    };
+    const Vector3 direction=p1-p0,normal=Vector3::cross(b-a,c-a);
+    const float normalLength=normal.length();
+    if(normalLength>eps) {
+        const Vector3 n=normal/normalLength;
+        const float denominator=Vector3::dot(direction,n);
+        if(std::abs(denominator)>eps) {
+            const float t=Vector3::dot(a-p0,n)/denominator;
+            if(t>=0.0f&&t<=1.0f) {
+                const Vector3 p=p0+direction*t;
+                const Vector3 q=closestPointTriangle(p,a,b,c);
+                if((p-q).lengthSquared()<1.0e-8f){onSegment=p;onTriangle=q;return true;}
+            }
+        }
+    }
+    test(p0,closestPointTriangle(p0,a,b,c));
+    test(p1,closestPointTriangle(p1,a,b,c));
+    Vector3 s,t;
+    segmentClosest(p0,p1,a,b,s,t);test(s,t);
+    segmentClosest(p0,p1,b,c,s,t);test(s,t);
+    segmentClosest(p0,p1,c,a,s,t);test(s,t);
+    return best<std::numeric_limits<float>::max();
+}
+bool boxTriangle(const SceneObjectSpec& box,const Vector3& aWorld,const Vector3& bWorld,
+                 const Vector3& cWorld,Contact& contactOut) noexcept {
+    const Quaternion q=rotationOf(box),inverse{-q.x,-q.y,-q.z,q.w};
+    const Vector3 a=inverse.rotate(aWorld-box.position),b=inverse.rotate(bWorld-box.position),
+                  c=inverse.rotate(cWorld-box.position),h=half(box);
+    const std::array<Vector3,3> edges{{b-a,c-b,a-c}};
+    const std::array<Vector3,3> boxAxes{{{1,0,0},{0,1,0},{0,0,1}}};
+    std::array<Vector3,13> axes{};std::size_t count=0;
+    axes[count++]={1,0,0};axes[count++]={0,1,0};axes[count++]={0,0,1};
+    axes[count++]=Vector3::cross(edges[0],edges[1]);
+    for(const auto& e:edges)for(const auto& axisValue:boxAxes)
+        axes[count++]=Vector3::cross(e,axisValue);
+    float best=std::numeric_limits<float>::max();Vector3 bestAxis{};
+    const Vector3 centroid=(a+b+c)/3.0f;
+    for(const Vector3& raw:axes) {
+        const float length=raw.length();if(length<1.0e-6f)continue;
+        Vector3 axisValue=raw/length;
+        const float radiusBox=h.x*std::abs(axisValue.x)+h.y*std::abs(axisValue.y)+h.z*std::abs(axisValue.z);
+        const float pa=Vector3::dot(a,axisValue),pb=Vector3::dot(b,axisValue),pc=Vector3::dot(c,axisValue);
+        const float triangleMin=std::min({pa,pb,pc}),triangleMax=std::max({pa,pb,pc});
+        const float overlap=std::min(radiusBox-triangleMin,triangleMax+radiusBox);
+        if(overlap<=0.0f)return false;
+        if(overlap<best) {
+            best=overlap;
+            if(Vector3::dot(centroid,axisValue)<0.0f)axisValue=-axisValue;
+            bestAxis=axisValue;
+        }
+    }
+    contactOut.normal=q.rotate(bestAxis).normalized();
+    contactOut.depth=best;
+    contactOut.point=closestPointTriangle({},a,b,c);
+    contactOut.point=box.position+q.rotate(contactOut.point);
+    return true;
+}
+bool shapeTriangleContact(const SceneObjectSpec& shape,const Vector3& a,const Vector3& b,
+                          const Vector3& c,Contact& result) noexcept {
+    if(shape.rigidBody.shape==CollisionShape::Box) return boxTriangle(shape,a,b,c,result);
+    Vector3 s0=shape.position,s1=shape.position;
+    if(shape.rigidBody.shape==CollisionShape::Capsule)capEnds(shape,s0,s1);
+    Vector3 onShape,onTriangle;
+    if(!closestSegmentTriangle(s0,s1,a,b,c,onShape,onTriangle))return false;
+    const Vector3 difference=onTriangle-onShape;
+    const float distanceSquared=difference.lengthSquared();
+    const float r=shape.rigidBody.shape==CollisionShape::Sphere||shape.rigidBody.shape==CollisionShape::Capsule?
+        radius(shape):std::max({std::abs(shape.scale.x),std::abs(shape.scale.y),std::abs(shape.scale.z)})*0.5f;
+    if(distanceSquared>=r*r)return false;
+    const float distance=std::sqrt(std::max(0.0f,distanceSquared));
+    Vector3 normal;
+    if(distance>eps)normal=difference/distance;
+    else {
+        normal=Vector3::cross(b-a,c-a).normalized();
+        if(Vector3::dot((a+b+c)/3.0f-shape.position,normal)<0.0f)normal=-normal;
+    }
+    result.normal=normal;
+    result.depth=r-distance;
+    result.point=onTriangle;
+    return true;
+}
+bool triangleMeshContact(const SceneObjectSpec& shape,const SceneObjectSpec& meshObject,Contact& result) noexcept {
+    if(!meshObject.collisionMesh||meshObject.collisionMesh->bvh.empty()||
+       shape.rigidBody.shape==CollisionShape::TriangleMesh)return false;
+    const Aabb worldQuery=bounds(shape);
+    const Aabb localQuery=worldAabbToMeshLocal(meshObject,worldQuery);
+    std::vector<std::uint32_t> candidates;
+    queryTriangleBvh(*meshObject.collisionMesh,localQuery,candidates);
+    bool found=false;float deepest=0.0f;
+    const auto& mesh=*meshObject.collisionMesh;
+    for(std::uint32_t triangle:candidates) {
+        const std::size_t offset=static_cast<std::size_t>(triangle)*3U;
+        if(offset+2U>=mesh.indices.size())continue;
+        const Vector3 a=meshLocalToWorld(meshObject,mesh.vertices[mesh.indices[offset]]);
+        const Vector3 b=meshLocalToWorld(meshObject,mesh.vertices[mesh.indices[offset+1U]]);
+        const Vector3 c=meshLocalToWorld(meshObject,mesh.vertices[mesh.indices[offset+2U]]);
+        Contact contactValue;
+        if(shapeTriangleContact(shape,a,b,c,contactValue)&&contactValue.depth>deepest) {
+            result=contactValue;deepest=contactValue.depth;found=true;
+        }
+    }
+    return found;
+}
 bool contact(const SceneObjectSpec& a,const SceneObjectSpec& b,Contact& c) noexcept {
+    const bool aMesh=a.rigidBody.shape==CollisionShape::TriangleMesh;
+    const bool bMesh=b.rigidBody.shape==CollisionShape::TriangleMesh;
+    if(aMesh&&bMesh)return false;
+    if(bMesh)return triangleMeshContact(a,b,c);
+    if(aMesh){if(!triangleMeshContact(b,a,c))return false;c.normal=-c.normal;return true;}
     const bool ap=plane(a),bp=plane(b);if(ap&&bp)return false;
     if(bp)return shapePlane(a,b,c);
     if(ap){Contact r;if(!shapePlane(b,a,r))return false;c.normal=-r.normal;c.depth=r.depth;c.point=r.point;return true;}
@@ -224,6 +433,159 @@ void resolve(SceneObjectSpec& a,SceneObjectSpec& b,Vector3& va,Vector3& vb,const
     const float correction=c.depth/sum;
     a.position-=c.normal*(correction*ia);b.position+=c.normal*(correction*ib);
 }
+float bodySweepRadius(const SceneObjectSpec& body) noexcept {
+    if(body.rigidBody.shape==CollisionShape::Sphere)return radius(body);
+    if(body.rigidBody.shape==CollisionShape::Capsule)return radius(body)+segment(body);
+    return half(body).length();
+}
+bool sweepSphereSphere(const Vector3& start,const Vector3& delta,float movingRadius,
+                       const SceneObjectSpec& target,float& toi,Vector3& outward) noexcept {
+    const float sum=movingRadius+radius(target);
+    const Vector3 offset=start-target.position;
+    const float a=Vector3::dot(delta,delta),b=Vector3::dot(offset,delta);
+    const float c=Vector3::dot(offset,offset)-sum*sum;
+    if(c<=0.0f||a<1.0e-10f)return false;
+    const float discriminant=b*b-a*c;
+    if(discriminant<0.0f)return false;
+    const float t=(-b-std::sqrt(discriminant))/a;
+    if(t<0.0f||t>1.0f)return false;
+    toi=t;outward=(start+delta*t-target.position).normalized();
+    return outward.lengthSquared()>0.5f;
+}
+bool sweepSphereBox(const Vector3& start,const Vector3& delta,float movingRadius,
+                    const SceneObjectSpec& target,float& toi,Vector3& outward) noexcept {
+    const Quaternion q=rotationOf(target),inverse{-q.x,-q.y,-q.z,q.w};
+    const Vector3 localStart=inverse.rotate(start-target.position),localDelta=inverse.rotate(delta);
+    const Vector3 h=half(target)+Vector3{movingRadius,movingRadius,movingRadius};
+    float enter=0.0f,leave=1.0f;Vector3 hitNormal{};
+    const float origins[3]={localStart.x,localStart.y,localStart.z};
+    const float directions[3]={localDelta.x,localDelta.y,localDelta.z};
+    const float extents[3]={h.x,h.y,h.z};
+    for(int axisIndex=0;axisIndex<3;++axisIndex) {
+        const float origin=origins[axisIndex],direction=directions[axisIndex],extent=extents[axisIndex];
+        if(std::abs(direction)<1.0e-8f) {
+            if(origin<-extent||origin>extent)return false;
+            continue;
+        }
+        float nearValue=(-extent-origin)/direction,farValue=(extent-origin)/direction;
+        Vector3 nearNormal=axis(axisIndex)*(direction>0.0f?-1.0f:1.0f);
+        if(nearValue>farValue)std::swap(nearValue,farValue);
+        if(nearValue>enter){enter=nearValue;hitNormal=nearNormal;}
+        leave=std::min(leave,farValue);
+        if(enter>leave)return false;
+    }
+    if(enter<0.0f||enter>1.0f||hitNormal.lengthSquared()<0.5f)return false;
+    toi=enter;outward=q.rotate(hitNormal).normalized();
+    return true;
+}
+bool sweepSpherePlane(const Vector3& start,const Vector3& delta,float movingRadius,
+                      const SceneObjectSpec& target,float& toi,Vector3& outward) noexcept {
+    const Vector3 n=rotationOf(target).rotate({0,1,0}).normalized();
+    const float initial=Vector3::dot(start-target.position,n);
+    const float travel=Vector3::dot(delta,n);
+    const float sign=initial>=0.0f?1.0f:-1.0f;
+    const float distance=initial*sign-movingRadius;
+    if(distance<=0.0f||travel*sign>=-1.0e-8f)return false;
+    const float t=distance/(-travel*sign);
+    if(t<0.0f||t>1.0f)return false;
+    toi=t;outward=n*sign;
+    return true;
+}
+bool sweepSphereTriangle(const Vector3& start,const Vector3& delta,float movingRadius,
+                         const Vector3& a,const Vector3& b,const Vector3& c,
+                         float& toi,Vector3& outward) noexcept {
+    float t=0.0f;
+    const Vector3 triangleNormal=Vector3::cross(b-a,c-a).normalized();
+    for(int iteration=0;iteration<24;++iteration) {
+        const Vector3 centre=start+delta*t;
+        const Vector3 closest=closestPointTriangle(centre,a,b,c);
+        const Vector3 separation=centre-closest;
+        const float distance=separation.length();
+        if(distance<=movingRadius+0.0005f) {
+            outward=distance>eps?separation/distance:triangleNormal;
+            if(Vector3::dot(delta,outward)>0.0f)outward=-outward;
+            toi=t;
+            return true;
+        }
+        if(distance<eps)return false;
+        const Vector3 direction=separation/distance;
+        const float closing=-Vector3::dot(delta,direction);
+        if(closing<=1.0e-7f)return false;
+        const float advance=(distance-movingRadius)/closing;
+        if(!std::isfinite(advance)||advance<=1.0e-7f)return false;
+        t+=advance;
+        if(t>1.0f)return false;
+    }
+    return false;
+}
+bool sweepSphereMesh(const Vector3& start,const Vector3& delta,float movingRadius,
+                     const SceneObjectSpec& target,float& toi,Vector3& outward) {
+    if(!target.collisionMesh||target.collisionMesh->bvh.empty())return false;
+    const Vector3 end=start+delta;
+    const Vector3 r{movingRadius,movingRadius,movingRadius};
+    const Aabb swept{{std::min(start.x,end.x)-r.x,std::min(start.y,end.y)-r.y,std::min(start.z,end.z)-r.z},
+                     {std::max(start.x,end.x)+r.x,std::max(start.y,end.y)+r.y,std::max(start.z,end.z)+r.z}};
+    const Aabb localQuery=worldAabbToMeshLocal(target,swept);
+    std::vector<std::uint32_t> candidates;
+    queryTriangleBvh(*target.collisionMesh,localQuery,candidates);
+    bool found=false;float earliest=1.0f;Vector3 bestNormal{};
+    const auto& mesh=*target.collisionMesh;
+    for(std::uint32_t triangle:candidates) {
+        const std::size_t offset=static_cast<std::size_t>(triangle)*3U;
+        if(offset+2U>=mesh.indices.size())continue;
+        const Vector3 a=meshLocalToWorld(target,mesh.vertices[mesh.indices[offset]]);
+        const Vector3 b=meshLocalToWorld(target,mesh.vertices[mesh.indices[offset+1U]]);
+        const Vector3 c=meshLocalToWorld(target,mesh.vertices[mesh.indices[offset+2U]]);
+        float candidate=1.0f;Vector3 normal{};
+        if(sweepSphereTriangle(start,delta,movingRadius,a,b,c,candidate,normal)&&candidate<earliest) {
+            earliest=candidate;bestNormal=normal;found=true;
+        }
+    }
+    if(found){toi=earliest;outward=bestNormal;}
+    return found;
+}
+bool sweepAgainstStatic(const Vector3& start,const Vector3& delta,float movingRadius,
+                        const SceneObjectSpec& target,float& toi,Vector3& outward) {
+    if(plane(target))return sweepSpherePlane(start,delta,movingRadius,target,toi,outward);
+    if(target.rigidBody.shape==CollisionShape::TriangleMesh)
+        return sweepSphereMesh(start,delta,movingRadius,target,toi,outward);
+    if(target.rigidBody.shape==CollisionShape::Sphere)
+        return sweepSphereSphere(start,delta,movingRadius,target,toi,outward);
+    if(target.rigidBody.shape==CollisionShape::Capsule) {
+        SceneObjectSpec expanded=target;
+        expanded.rigidBody.shape=CollisionShape::Sphere;
+        expanded.rigidBody.colliderRadius=radius(target)+segment(target);
+        expanded.scale={1,1,1};
+        return sweepSphereSphere(start,delta,movingRadius,expanded,toi,outward);
+    }
+    return sweepSphereBox(start,delta,movingRadius,target,toi,outward);
+}
+void continuousCollisionMove(SceneDocument& scene,SceneObjectSpec& moving,const Vector3& start,
+                             const Vector3& end,Vector3& velocity) {
+    if(!moving.collisionEnabled||!moving.rigidBody.continuousCollision||invMass(moving)<=0.0f)return;
+    const Vector3 delta=end-start;
+    const float travel=delta.length(),sweepRadius=bodySweepRadius(moving);
+    const float threshold=std::max(moving.rigidBody.ccdMotionThreshold,sweepRadius*0.30f);
+    if(travel<threshold||sweepRadius<=0.0f)return;
+    float earliest=1.0f;Vector3 hitOutward{};SceneObjectSpec* hitObject=nullptr;
+    for(auto& target:scene.objects) {
+        if(target.id==moving.id||!target.collisionEnabled||invMass(target)>0.0f)continue;
+        float toi=1.0f;Vector3 outward{};
+        if(sweepAgainstStatic(start,delta,sweepRadius,target,toi,outward)&&toi<earliest) {
+            earliest=toi;hitOutward=outward;hitObject=&target;
+        }
+    }
+    if(!hitObject)return;
+    const float safeTime=std::max(0.0f,earliest-0.0005f/std::max(travel,0.0005f));
+    moving.position=start+delta*safeTime;
+    Contact impact;
+    impact.normal=-hitOutward;
+    impact.point=start+delta*earliest-hitOutward*sweepRadius;
+    impact.depth=0.0f;
+    Vector3 targetVelocity=hitObject->rigidBody.type==RigidBodyType::Kinematic?
+        hitObject->movePerSecond:Vector3{};
+    resolve(moving,*hitObject,velocity,targetVelocity,impact);
+}
 bool controllerBlocked(const SceneDocument& scene,const SceneObjectSpec& player,const Vector3& p,
                        float r,float h) noexcept {
     SceneObjectSpec probe=player;probe.position=p;probe.rigidBody.shape=CollisionShape::Capsule;
@@ -231,6 +593,16 @@ bool controllerBlocked(const SceneDocument& scene,const SceneObjectSpec& player,
     for(const auto& o:scene.objects){if(o.id==player.id||!o.collisionEnabled||o.rigidBody.type==RigidBodyType::Dynamic)continue;
         Contact c;if(contact(probe,o,c)&&c.depth>0.002f)return true;}
     return false;
+}
+bool pointInsideTriangle(const Vector3& p,const Vector3& a,const Vector3& b,const Vector3& c) noexcept {
+    const Vector3 v0=b-a,v1=c-a,v2=p-a;
+    const float d00=Vector3::dot(v0,v0),d01=Vector3::dot(v0,v1),d11=Vector3::dot(v1,v1);
+    const float d20=Vector3::dot(v2,v0),d21=Vector3::dot(v2,v1);
+    const float denominator=d00*d11-d01*d01;
+    if(std::abs(denominator)<1.0e-9f)return false;
+    const float v=(d11*d20-d01*d21)/denominator;
+    const float w=(d00*d21-d01*d20)/denominator;
+    return v>=-1.0e-4f&&w>=-1.0e-4f&&v+w<=1.0001f;
 }
 bool floorSupport(const SceneDocument& scene,const SceneObjectSpec& player,Vector3& p,float groundY,
                   float halfHeight,float snap,float slopeCos) noexcept {
@@ -243,11 +615,101 @@ bool floorSupport(const SceneDocument& scene,const SceneObjectSpec& player,Vecto
         else if(o.rigidBody.shape==CollisionShape::Box){const Vector3 h=half(o);candidate=o.position.y+h.y;
             valid=std::abs(p.x-o.position.x)<=h.x+0.02f&&std::abs(p.z-o.position.z)<=h.z+0.02f&&
                   candidate<=p.y-halfHeight+snap&&candidate>=best;}
+        else if(o.rigidBody.shape==CollisionShape::TriangleMesh&&o.collisionMesh&&!o.collisionMesh->bvh.empty()) {
+            const float r=std::max(0.1f,player.rigidBody.colliderRadius);
+            const Aabb worldQuery{{p.x-r,p.y-halfHeight-snap-r,p.z-r},
+                                  {p.x+r,p.y-halfHeight+snap+r,p.z+r}};
+            const Aabb localQuery=worldAabbToMeshLocal(o,worldQuery);
+            std::vector<std::uint32_t> candidates;
+            queryTriangleBvh(*o.collisionMesh,localQuery,candidates);
+            for(std::uint32_t triangle:candidates) {
+                const std::size_t at=static_cast<std::size_t>(triangle)*3U;
+                if(at+2U>=o.collisionMesh->indices.size())continue;
+                const auto& data=*o.collisionMesh;
+                const Vector3 a=meshLocalToWorld(o,data.vertices[data.indices[at]]);
+                const Vector3 b=meshLocalToWorld(o,data.vertices[data.indices[at+1U]]);
+                const Vector3 c=meshLocalToWorld(o,data.vertices[data.indices[at+2U]]);
+                Vector3 n=Vector3::cross(b-a,c-a).normalized();
+                if(n.y<0.0f)n=-n;
+                if(n.y<slopeCos||std::abs(n.y)<1.0e-5f)continue;
+                const float y=a.y-(n.x*(p.x-a.x)+n.z*(p.z-a.z))/n.y;
+                const Vector3 point{p.x,y,p.z};
+                if(!pointInsideTriangle(point,a,b,c))continue;
+                if(y<=p.y-halfHeight+snap&&y>=best&&y>=p.y-halfHeight-snap) {
+                    candidate=valid?std::max(candidate,y):y;valid=true;
+                }
+            }
+        }
         if(valid&&candidate>=best&&candidate<=p.y+snap){best=candidate;found=true;}}
     if(found)p.y=best+halfHeight;return found;
 }
+std::uint32_t buildTriangleBvh(CollisionMeshData& mesh,std::uint32_t first,std::uint32_t count) {
+    const std::uint32_t nodeIndex=static_cast<std::uint32_t>(mesh.bvh.size());
+    mesh.bvh.emplace_back();
+    Aabb boundsValue{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()},
+                     {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
+    Aabb centroids=boundsValue;
+    for(std::uint32_t i=0;i<count;++i) {
+        Aabb triangle{};
+        if(!triangleAabb(mesh,mesh.triangleOrder[first+i],triangle))continue;
+        boundsValue.lo.x=std::min(boundsValue.lo.x,triangle.lo.x);
+        boundsValue.lo.y=std::min(boundsValue.lo.y,triangle.lo.y);
+        boundsValue.lo.z=std::min(boundsValue.lo.z,triangle.lo.z);
+        boundsValue.hi.x=std::max(boundsValue.hi.x,triangle.hi.x);
+        boundsValue.hi.y=std::max(boundsValue.hi.y,triangle.hi.y);
+        boundsValue.hi.z=std::max(boundsValue.hi.z,triangle.hi.z);
+        const Vector3 centre=(triangle.lo+triangle.hi)*0.5f;
+        centroids.lo.x=std::min(centroids.lo.x,centre.x);centroids.lo.y=std::min(centroids.lo.y,centre.y);
+        centroids.lo.z=std::min(centroids.lo.z,centre.z);centroids.hi.x=std::max(centroids.hi.x,centre.x);
+        centroids.hi.y=std::max(centroids.hi.y,centre.y);centroids.hi.z=std::max(centroids.hi.z,centre.z);
+    }
+    CollisionBvhNode node;
+    node.minimum=boundsValue.lo;node.maximum=boundsValue.hi;
+    if(count<=8U) {
+        node.firstTriangle=first;node.triangleCount=count;
+        mesh.bvh[nodeIndex]=node;
+        return nodeIndex;
+    }
+    const Vector3 span=centroids.hi-centroids.lo;
+    const int axisIndex=span.x>=span.y&&span.x>=span.z?0:(span.y>=span.z?1:2);
+    const std::uint32_t middle=first+count/2U;
+    const auto coordinate=[&](std::uint32_t triangle) {
+        Aabb tri{};triangleAabb(mesh,triangle,tri);
+        const Vector3 centre=(tri.lo+tri.hi)*0.5f;
+        return axisIndex==0?centre.x:(axisIndex==1?centre.y:centre.z);
+    };
+    std::nth_element(mesh.triangleOrder.begin()+first,mesh.triangleOrder.begin()+middle,
+                     mesh.triangleOrder.begin()+first+count,
+                     [&](std::uint32_t a,std::uint32_t b){return coordinate(a)<coordinate(b);});
+    const std::uint32_t left=buildTriangleBvh(mesh,first,middle-first);
+    const std::uint32_t right=buildTriangleBvh(mesh,middle,first+count-middle);
+    node.left=left;node.right=right;
+    mesh.bvh[nodeIndex]=node;
+    return nodeIndex;
+}
 struct Entry{std::size_t index;Aabb box;};
 } // namespace
+
+std::shared_ptr<const CollisionMeshData> PhysicsWorld::buildTriangleMesh(const Mesh& mesh) {
+    if(!mesh.valid()||mesh.indices.size()<3U||mesh.vertices.size()>1000000U||
+       mesh.indices.size()/3U>300000U)return {};
+    auto data=std::make_shared<CollisionMeshData>();
+    data->vertices.reserve(mesh.vertices.size());
+    for(const Vertex& vertex:mesh.vertices) {
+        if(!std::isfinite(vertex.position.x)||!std::isfinite(vertex.position.y)||!std::isfinite(vertex.position.z))return {};
+        data->vertices.push_back(vertex.position);
+    }
+    const std::size_t triangleIndexCount=mesh.indices.size()-mesh.indices.size()%3U;
+    data->indices.assign(mesh.indices.begin(),mesh.indices.begin()+static_cast<std::ptrdiff_t>(triangleIndexCount));
+    for(std::uint32_t index:data->indices)if(index>=data->vertices.size())return {};
+    const std::uint32_t triangleCount=static_cast<std::uint32_t>(data->indices.size()/3U);
+    if(triangleCount==0U)return {};
+    data->triangleOrder.resize(triangleCount);
+    std::iota(data->triangleOrder.begin(),data->triangleOrder.end(),0U);
+    data->bvh.reserve(static_cast<std::size_t>(triangleCount/4U)+8U);
+    buildTriangleBvh(*data,0U,triangleCount);
+    return data;
+}
 
 void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,float delta,float groundY) noexcept {
     if(scene.objects.empty()||!std::isfinite(delta)||!std::isfinite(groundY)||delta<=0)return;
@@ -259,6 +721,7 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,fl
             if(o.vehicleEnabled)continue; // VehicleDynamics owns chassis integration; contacts still run below.
             if(o.rigidBody.type==RigidBodyType::Static||plane(o)){if(o.rigidBody.type==RigidBodyType::Static)v={};continue;}
             if(o.rigidBody.type==RigidBodyType::Kinematic){o.position+=o.movePerSecond*dt;integrateRotation(o,dt);continue;}
+            const Vector3 previousPosition=o.position;
             if(o.rigidBody.useGravity)v.y-=9.81f*std::clamp(o.rigidBody.gravityScale,0.0f,4.0f)*dt;
             v=v*std::exp(-std::clamp(o.rigidBody.linearDamping,0.0f,20.0f)*dt);
             o.rigidBody.angularVelocity=o.rigidBody.angularVelocity*std::exp(-std::clamp(o.rigidBody.angularDamping,0.0f,20.0f)*dt);
@@ -266,7 +729,9 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,fl
             const float floor=groundY+planeSupport(o,{0,1,0});
             if(o.position.y<floor){o.position.y=floor;if(v.y<0){v.y=-v.y*std::clamp(o.rigidBody.restitution,0.0f,1.0f);
                 if(std::abs(v.y)<0.35f)v.y=0;const float slide=std::max(0.0f,1.0f-std::clamp(o.rigidBody.friction,0.0f,2.0f)*4.0f*dt);
-                v.x*=slide;v.z*=slide;o.rigidBody.angularVelocity.x*=slide;o.rigidBody.angularVelocity.z*=slide;}}}
+                v.x*=slide;v.z*=slide;o.rigidBody.angularVelocity.x*=slide;o.rigidBody.angularVelocity.z*=slide;}}
+            continuousCollisionMove(scene,o,previousPosition,o.position,v);
+        }
         std::vector<Entry> entries;entries.reserve(scene.objects.size());
         for(std::size_t i=0;i<scene.objects.size();++i)if(scene.objects[i].collisionEnabled&&!plane(scene.objects[i]))entries.push_back({i,bounds(scene.objects[i])});
         std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.box.lo.x<b.box.lo.x;});
@@ -372,7 +837,12 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const Vector3 f=forward[i]*drive+right[i]*side;total+=f;torque+=Vector3::cross(arms[i],f);}
     state.linearVelocity+=total*(dt/config_.mass);state.angularVelocity+=torque*(dt/(config_.mass*0.72f));
     state.linearVelocity=state.linearVelocity*std::exp(-0.025f*dt);state.angularVelocity=state.angularVelocity*std::exp(-0.08f*dt);
-    body->position+=state.linearVelocity*dt;body->rotationDegrees+=state.angularVelocity*(dt*rad);
+    const Vector3 previousPosition=body->position;
+    body->rigidBody.angularVelocity=state.angularVelocity;
+    body->position+=state.linearVelocity*dt;
+    continuousCollisionMove(scene,*body,previousPosition,body->position,state.linearVelocity);
+    state.angularVelocity=body->rigidBody.angularVelocity;
+    body->rotationDegrees+=state.angularVelocity*(dt*rad);
     const float minY=groundY+config_.wheelRadius+config_.suspensionRestLength-config_.suspensionTravel+0.12f;
     if(body->position.y<minY){body->position.y=minY;if(state.linearVelocity.y<0)state.linearVelocity.y=0;}
     body->rigidBody.angularVelocity=state.angularVelocity;return true;

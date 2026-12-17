@@ -5,10 +5,10 @@ Kix uses stable scene object IDs and a model property in Lua scene data.
 ## Supported model inputs
 
 - .obj: positions, UVs, normals, polygon triangulation, negative indices, object/group boundaries and basic .mtl materials (Kd, Ns, map_Kd).
-- .gltf / .glb: glTF 2.x static triangle primitives, node world transforms, indices, vertex positions/normals/UV0, metallic/roughness and base-colour factors, plus external/data-URI/buffer-view base-colour images.
+- .gltf / .glb: glTF 2.x triangle primitives, node hierarchy, positions/normals/UV0, metallic/roughness and base-colour factors, plus external/data-URI/buffer-view base-colour images. Skinned primitives also import JOINTS_0/WEIGHTS_0, skin joint nodes, inverse-bind matrices and animation tracks.
 - .png / .jpg / .jpeg: decoded to RGBA for GLES texture upload.
 
-Skinned meshes, morph targets, animation clips, Draco/Meshopt compression, multiple UV sets, normal/occlusion/emissive maps and alpha blend modes are not implemented in this milestone.
+GPU skeletal skinning is supported for up to 256 joints per skin, with four vertex influences (JOINTS_0/WEIGHTS_0). The runtime evaluates node hierarchies and LINEAR, STEP and CUBICSPLINE translation/rotation/scale tracks; rotation LINEAR tracks use quaternion SLERP. The first animation clip loops automatically. Morph-target animation, JOINTS_1/WEIGHTS_1, Draco/Meshopt compression, multiple UV sets, normal/occlusion/emissive maps and alpha blend modes are not implemented. The color pass is GPU-skinned; shadow/reflection capture passes still use the unskinned mesh pose in this iteration.
 
 ## Android model location
 
@@ -51,3 +51,11 @@ collision = true
 ~~~
 
 Mass is clamped to a positive range; friction, restitution, damping and gravity scale are bounded during scene loading.
+
+## Skeletal animation authoring
+
+Use glTF 2.0 or GLB with a `skin`, `inverseBindMatrices`, `JOINTS_0` and `WEIGHTS_0` on each skinned primitive, and animation channels targeting node translation, rotation or scale. Four influences are normalized at import. Joint indices are checked against the skin. Skin palettes are uploaded as a small RGBA32F texture, avoiding GLES uniform-array limits and supporting ARM32/ARM64 OpenGL ES 3.0 devices. The renderer automatically loops animation clip 0 using elapsed runtime time.
+
+## Static concave collision import
+
+For a city or building model, set its Lua body to `type = "static"`, `shape = "triangle_mesh"`, and `collision = true`. Android builds a triangle BVH from the imported, non-skinned primitive geometry at model-load time. Keep triangle counts within the mobile cooking limits documented in [PHYSICS.md](PHYSICS.md).

@@ -241,7 +241,8 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
                 else if(shape=="sphere") object.rigidBody.shape=CollisionShape::Sphere;
                 else if(shape=="capsule") object.rigidBody.shape=CollisionShape::Capsule;
                 else if(shape=="plane") object.rigidBody.shape=CollisionShape::Plane;
-                else return fail("scene object body.shape must be box, sphere, capsule or plane");
+                else if(shape=="triangle_mesh") object.rigidBody.shape=CollisionShape::TriangleMesh;
+                else return fail("scene object body.shape must be box, sphere, capsule, plane or triangle_mesh");
                 if(!readNumber(state_,-1,"radius",object.rigidBody.colliderRadius) ||
                    !readNumber(state_,-1,"height",object.rigidBody.colliderHeight) ||
                    !readNumber(state_,-1,"angular_damping",object.rigidBody.angularDamping) ||
@@ -250,9 +251,13 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
                    !readNumber(state_,-1,"friction",object.rigidBody.friction) ||
                    !readNumber(state_,-1,"restitution",object.rigidBody.restitution) ||
                    !readNumber(state_,-1,"linear_damping",object.rigidBody.linearDamping) ||
-                   !readNumber(state_,-1,"gravity_scale",object.rigidBody.gravityScale))
+                   !readNumber(state_,-1,"gravity_scale",object.rigidBody.gravityScale) ||
+                   !readNumber(state_,-1,"ccd_threshold",object.rigidBody.ccdMotionThreshold))
                     return fail("scene object body values must be finite numbers");
                 object.rigidBody.useGravity=readBool(state_,-1,"use_gravity",true);
+                object.rigidBody.continuousCollision=readBool(state_,-1,"continuous_collision",true);
+                if(object.rigidBody.shape==CollisionShape::TriangleMesh&&object.rigidBody.type!=RigidBodyType::Static)
+                    return fail("triangle_mesh colliders must use a static body");
             }
             lua_pop(state_,1);
             object.scale.x=std::clamp(object.scale.x,0.01f,100.0f);
@@ -268,6 +273,7 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
             object.rigidBody.colliderRadius=std::clamp(object.rigidBody.colliderRadius,0.01f,20.0f);
             object.rigidBody.colliderHeight=std::clamp(object.rigidBody.colliderHeight,object.rigidBody.colliderRadius*2.0f,100.0f);
             object.rigidBody.gravityScale=std::clamp(object.rigidBody.gravityScale,0.0f,4.0f);
+            object.rigidBody.ccdMotionThreshold=std::clamp(object.rigidBody.ccdMotionThreshold,0.01f,5.0f);
             object.material.baseColor.x=std::clamp(object.material.baseColor.x,0.0f,1.0f);
             object.material.baseColor.y=std::clamp(object.material.baseColor.y,0.0f,1.0f);
             object.material.baseColor.z=std::clamp(object.material.baseColor.z,0.0f,1.0f);
@@ -407,10 +413,15 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
            <<", mass="<<o.rigidBody.mass<<", friction="<<o.rigidBody.friction
            <<", restitution="<<o.rigidBody.restitution<<", linear_damping="<<o.rigidBody.linearDamping
            <<", gravity_scale="<<o.rigidBody.gravityScale
-           <<", shape="<<quote(o.rigidBody.shape==CollisionShape::Sphere?"sphere":(o.rigidBody.shape==CollisionShape::Capsule?"capsule":(o.rigidBody.shape==CollisionShape::Plane?"plane":"box")))
+           <<", shape="<<quote(o.rigidBody.shape==CollisionShape::Sphere?"sphere":
+                 (o.rigidBody.shape==CollisionShape::Capsule?"capsule":
+                 (o.rigidBody.shape==CollisionShape::Plane?"plane":
+                 (o.rigidBody.shape==CollisionShape::TriangleMesh?"triangle_mesh":"box"))))
            <<", radius="<<o.rigidBody.colliderRadius<<", height="<<o.rigidBody.colliderHeight
            <<", angular_damping="<<o.rigidBody.angularDamping<<", angular_velocity=";writeVector(out,o.rigidBody.angularVelocity);
-        out<<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")<<"}},\n";
+        out<<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")
+           <<", continuous_collision="<<(o.rigidBody.continuousCollision?"true":"false")
+           <<", ccd_threshold="<<o.rigidBody.ccdMotionThreshold<<"}},\n";
     }
     out<<"  }\n}\n";return out.str();
 }

@@ -166,6 +166,30 @@ void loadSceneModels(android_app* app,AppState& state) {
             KIX_LOGE("MODEL_UPLOAD_FAILED (%s): %s",filePath.c_str(),error.c_str());
             continue;
         }
+        if(object.collisionEnabled&&object.rigidBody.type==kix::RigidBodyType::Static&&
+           object.rigidBody.shape==kix::CollisionShape::TriangleMesh) {
+            kix::Mesh combined;
+            for(const auto& primitive:model.primitives) {
+                if(primitive.skinIndex>=0) continue;
+                if(combined.vertices.size()+primitive.mesh.vertices.size()>1000000U) {
+                    KIX_LOGE("CITY_COLLIDER_TOO_LARGE: %s",filePath.c_str());
+                    combined.vertices.clear();combined.indices.clear();break;
+                }
+                const std::uint32_t base=static_cast<std::uint32_t>(combined.vertices.size());
+                combined.vertices.insert(combined.vertices.end(),primitive.mesh.vertices.begin(),primitive.mesh.vertices.end());
+                for(std::uint32_t index:primitive.mesh.indices) combined.indices.push_back(base+index);
+            }
+            if(combined.valid()) {
+                auto cooked=kix::PhysicsWorld::buildTriangleMesh(combined);
+                if(cooked) {
+                    if(auto* live=state.scene.findObject(object.id)) {
+                        live->collisionMesh=std::move(cooked);
+                        KIX_LOGI("CITY_BVH_READY: object=%s triangles=%zu",
+                                 object.name.c_str(),combined.indices.size()/3U);
+                    }
+                } else KIX_LOGE("CITY_BVH_COOK_FAILED: %s",filePath.c_str());
+            } else KIX_LOGE("CITY_BVH_EMPTY: object=%s",object.name.c_str());
+        }
         KIX_LOGI("MODEL_READY: key=%s primitives=%zu textures=%zu",
                  object.modelPath.c_str(),model.primitives.size(),model.images.size());
     }
@@ -796,6 +820,12 @@ void android_main(android_app* app) {
                     state.velocities[i]=state.vehicleState.linearVelocity;
                 }
                 kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+                for(std::size_t i=0;i<state.scene.objects.size();++i) {
+                    if(state.scene.objects[i].vehicleEnabled) {
+                        state.vehicleState.linearVelocity=state.velocities[i];
+                        state.vehicleState.angularVelocity=state.scene.objects[i].rigidBody.angularVelocity;
+                    }
+                }
             }
             if(state.running&&!state.luaScriptFailed) {
                 std::string luaError;

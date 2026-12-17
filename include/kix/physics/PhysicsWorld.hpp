@@ -2,10 +2,13 @@
 #include "kix/core/SceneDocument.hpp"
 #include <array>
 #include <vector>
+#include <memory>
 namespace kix {
 class PhysicsWorld {
 public:
-    // 3D rigid bodies: oriented boxes, spheres, capsules and planes.
+    // Build a static concave mesh collider and its acceleration BVH.
+    static std::shared_ptr<const CollisionMeshData> buildTriangleMesh(const Mesh& mesh);
+    // 3D rigid bodies: oriented boxes, spheres, capsules, planes and static triangle meshes.
     static void step(SceneDocument& scene,std::vector<Vector3>& velocities,
                      float deltaSeconds,float groundY=-1.0f) noexcept;
 };

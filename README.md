@@ -6,10 +6,12 @@ Kix Engine is being developed for one Android open-world action/driving game. It
 
 - C++17, OpenGL ES 3.0, Android ARM32/ARM64.
 - Lua gameplay scripts.
-- OBJ and glTF 2.0 / GLB static mesh import.
+- OBJ plus glTF 2.0 / GLB mesh import, including node hierarchies, skin weights, inverse-bind matrices and skeletal animation clips.
 - PNG and JPEG texture decoding.
 - PBR GGX lighting, shadow mapping, studio image-based lighting and a dynamic 96×96 vehicle reflection probe captured one cube face per frame.
-- Three-dimensional collision shapes: oriented boxes, spheres, capsules and planes.
+- Three-dimensional collision shapes: oriented boxes, spheres, capsules, planes and static concave triangle meshes cooked into BVHs.
+- GPU skeletal animation with four joint influences per vertex, inverse-bind matrices, hierarchical transforms and LINEAR/STEP/CUBICSPLINE animation sampling.
+- Conservative continuous collision detection for fast dynamic bodies and vehicle chassis against static shapes and city mesh triangles.
 - Oriented-box collision using the 15-axis separating-axis test (SAT).
 - Sphere/box and capsule/box/sphere narrow-phase contact routines.
 - Sweep-and-prune broadphase to reduce candidate collision pairs.
@@ -19,13 +21,13 @@ Kix Engine is being developed for one Android open-world action/driving game. It
 
 ## Physics design notes
 
-The custom solver is an in-development real-time game simulation, not a validated engineering or crash-analysis solver. It uses simplified convex collision primitives and an impulse-based solver. Complex mesh collision, continuous collision detection for every shape, robust stacked-body stability, tire relaxation, wheel spin inertia, deformable chassis, soft bodies and fluid simulation remain future work.
+The custom solver is an in-development real-time game simulation, not a validated engineering or crash-analysis solver. Static concave triangle meshes use BVH-accelerated narrow phase. CCD uses conservative swept bounding spheres for boxes/capsules and exact analytic sweeps for spheres, so it can be conservative around small gaps. Full contact manifolds, exact swept OBB/capsule casts, robust stacked-body stability, tire relaxation, wheel spin inertia, deformable chassis, soft bodies and fluid simulation remain future work.
 
 The current vehicle model uses wheel contact against the configured ground height. Terrain raycasts and wheel-to-world collision queries are the next step before treating the vehicle model as complete.
 
 ## Rendering notes
 
-Current reflections use a generated studio cubemap as image-based lighting. Screen-space reflections, dynamic scene-captured reflection probes, physically based exposure and temporal denoising are not yet implemented.
+Current reflections use a generated studio cubemap for image-based lighting plus a dynamic 96×96 vehicle cubemap probe updated one face per frame. Screen-space reflections, probe grids, physically based exposure and temporal denoising are not yet implemented.
 
 ## Animation notes
 

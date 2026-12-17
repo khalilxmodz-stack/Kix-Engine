@@ -1,6 +1,7 @@
 #pragma once
 #include "kix/math/Quaternion.hpp"
 #include <cmath>
+#include <algorithm>
 #include <stdexcept>
 namespace kix {
 class Matrix4 {
@@ -41,6 +42,31 @@ public:
         for(int row=0;row<4;++row)for(int col=0;col<4;++col)
             for(int k=0;k<4;++k)out.at(row,col)+=at(row,k)*r.at(k,col);
         return out;
+    }
+    bool inverse(Matrix4& out) const noexcept {
+        double a[4][8]{};
+        for(int row=0;row<4;++row) {
+            for(int col=0;col<4;++col) a[row][col]=at(row,col);
+            a[row][row+4]=1.0;
+        }
+        for(int col=0;col<4;++col) {
+            int pivot=col;
+            for(int row=col+1;row<4;++row)
+                if(std::abs(a[row][col])>std::abs(a[pivot][col])) pivot=row;
+            if(std::abs(a[pivot][col])<1.0e-10) return false;
+            if(pivot!=col) for(int k=0;k<8;++k) std::swap(a[pivot][k],a[col][k]);
+            const double divisor=a[col][col];
+            for(int k=0;k<8;++k) a[col][k]/=divisor;
+            for(int row=0;row<4;++row) if(row!=col) {
+                const double factor=a[row][col];
+                for(int k=0;k<8;++k) a[row][k]-=factor*a[col][k];
+            }
+        }
+        Matrix4 result;
+        for(int row=0;row<4;++row) for(int col=0;col<4;++col)
+            result.at(row,col)=static_cast<float>(a[row][col+4]);
+        out=result;
+        return true;
     }
     Vector3 transformPoint(const Vector3& p) const noexcept {
         const float x=at(0,0)*p.x+at(0,1)*p.y+at(0,2)*p.z+at(0,3);

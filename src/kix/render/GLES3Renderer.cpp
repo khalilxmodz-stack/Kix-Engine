@@ -204,10 +204,13 @@ int GLES3Renderer::rightPanelWidth() const noexcept {
 bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
     if(!mesh.valid()||mesh.indices.size()>static_cast<std::size_t>(INT_MAX)) return false;
     std::vector<float> vertexData;
-    vertexData.reserve(mesh.vertices.size()*8U);
+    constexpr std::size_t floatsPerVertex=16U;
+    vertexData.reserve(mesh.vertices.size()*floatsPerVertex);
     for(const Vertex& vertex:mesh.vertices) {
         vertexData.insert(vertexData.end(),{vertex.position.x,vertex.position.y,vertex.position.z,
-                                             vertex.normal.x,vertex.normal.y,vertex.normal.z,vertex.u,vertex.v});
+                                             vertex.normal.x,vertex.normal.y,vertex.normal.z,vertex.u,vertex.v,
+                                             vertex.joints[0],vertex.joints[1],vertex.joints[2],vertex.joints[3],
+                                             vertex.weights[0],vertex.weights[1],vertex.weights[2],vertex.weights[3]});
     }
     glGenVertexArrays(1,&target.vao);
     glBindVertexArray(target.vao);
@@ -220,15 +223,36 @@ bool GLES3Renderer::uploadMesh(GpuMesh& target,const Mesh& mesh) {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,static_cast<GLsizeiptr>(mesh.indices.size()*sizeof(std::uint32_t)),
                  mesh.indices.data(),GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    const GLsizei stride=8*static_cast<GLsizei>(sizeof(float));
+    const GLsizei stride=static_cast<GLsizei>(floatsPerVertex*sizeof(float));
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,nullptr);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(3U*sizeof(float)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(6U*sizeof(float)));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(8U*sizeof(float)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(12U*sizeof(float)));
     glBindVertexArray(0);
     target.indexCount=static_cast<int>(mesh.indices.size());
     return glGetError()==GL_NO_ERROR;
+}
+void GLES3Renderer::uploadSkinPalette(const std::vector<Matrix4>* palette) {
+    const bool enabled=palette&&!palette->empty()&&palette->size()<=256U&&jointPaletteTexture_!=0;
+    glUniform1i(skinEnabledLocation_,enabled?1:0);
+    if(!enabled) { glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,0);return; }
+    std::vector<float> pixels(palette->size()*16U);
+    for(std::size_t joint=0;joint<palette->size();++joint) {
+        for(int column=0;column<4;++column) for(int row=0;row<4;++row)
+            pixels[joint*16U+static_cast<std::size_t>(column)*4U+static_cast<std::size_t>(row)]=
+                (*palette)[joint].at(row,column);
+    }
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,jointPaletteTexture_);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,4,static_cast<GLsizei>(palette->size()),
+                    GL_RGBA,GL_FLOAT,pixels.data());
+    glUniform1i(jointPaletteLocation_,3);
+    glUniform1i(jointCountLocation_,static_cast<GLint>(palette->size()));
 }
 void GLES3Renderer::shutdownMesh(GpuMesh& mesh) noexcept {
     if(mesh.indexBuffer) glDeleteBuffers(1,&mesh.indexBuffer);
@@ -379,6 +403,13 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         for(auto& primitive:old->second.primitives)shutdownMesh(primitive.mesh);
         for(auto id:old->second.textures)if(id)glDeleteTextures(1,&id);
         models_.erase(old);
+    }
+    candidate.rig.nodes=model.nodes;
+    candidate.rig.skins=model.skins;
+    candidate.rig.animations=model.animations;
+    for(std::size_t i=0;i<model.primitives.size();++i) {
+        candidate.primitives[i].nodeIndex=model.primitives[i].nodeIndex;
+        candidate.primitives[i].skinIndex=model.primitives[i].skinIndex;
     }
     models_.emplace(name,std::move(candidate));
     if(error)error->clear();
@@ -579,11 +610,21 @@ bool GLES3Renderer::createShadowMap(std::string* error) {
 bool GLES3Renderer::initialize(std::string* error) {
     static const char* vertexSource=
         "#version 300 es\nlayout(location=0) in vec3 aPosition;layout(location=1) in vec3 aNormal;layout(location=2) in vec2 aUV;"
+        "layout(location=3) in vec4 aJoints;layout(location=4) in vec4 aWeights;"
         "uniform mat4 uMvp;uniform mat4 uModel;uniform mat4 uLightViewProjection;"
+        "uniform sampler2D uJointPalette;uniform int uJointCount;uniform int uSkinEnabled;"
         "out vec3 vWorldPosition;out vec3 vWorldNormal;out vec4 vLightPosition;out vec2 vUV;"
-        "void main(){vec4 world=uModel*vec4(aPosition,1.0);vWorldPosition=world.xyz;vUV=aUV;"
-        "vWorldNormal=normalize(mat3(transpose(inverse(uModel)))*aNormal);vLightPosition=uLightViewProjection*world;"
-        "gl_Position=uMvp*vec4(aPosition,1.0);}\n";
+        "mat4 jointMatrix(int index){return mat4(texelFetch(uJointPalette,ivec2(0,index),0),"
+        "texelFetch(uJointPalette,ivec2(1,index),0),texelFetch(uJointPalette,ivec2(2,index),0),"
+        "texelFetch(uJointPalette,ivec2(3,index),0));}"
+        "void main(){vec4 localPosition=vec4(aPosition,1.0);vec3 localNormal=aNormal;"
+        "if(uSkinEnabled!=0){mat4 skin=mat4(0.0);float total=0.0;"
+        "for(int i=0;i<4;++i){int j=int(aJoints[i]+0.5);float w=aWeights[i];"
+        "if(w>0.0&&j>=0&&j<uJointCount){skin+=jointMatrix(j)*w;total+=w;}}"
+        "if(total>0.0001){skin/=total;localPosition=skin*localPosition;localNormal=mat3(skin)*localNormal;}}"
+        "vec4 world=uModel*localPosition;vWorldPosition=world.xyz;vUV=aUV;"
+        "vWorldNormal=normalize(mat3(transpose(inverse(uModel)))*localNormal);vLightPosition=uLightViewProjection*world;"
+        "gl_Position=uMvp*localPosition;}\n";
     static const char* fragmentSource=
         "#version 300 es\nprecision highp float;in vec3 vWorldPosition;in vec3 vWorldNormal;in vec4 vLightPosition;in vec2 vUV;"
         "uniform vec3 uColor;uniform vec3 uCameraPosition;uniform float uRoughness;uniform float uMetallic;uniform sampler2D uAlbedoTexture;uniform int uHasTexture;"
@@ -620,8 +661,17 @@ bool GLES3Renderer::initialize(std::string* error) {
     shadowsEnabledLocation_=glGetUniformLocation(program_,"uShadowsEnabled");
     albedoTextureLocation_=glGetUniformLocation(program_,"uAlbedoTexture");
     hasTextureLocation_=glGetUniformLocation(program_,"uHasTexture");
-    albedoTextureLocation_=glGetUniformLocation(program_,"uAlbedoTexture");
-    hasTextureLocation_=glGetUniformLocation(program_,"uHasTexture");
+    skinEnabledLocation_=glGetUniformLocation(program_,"uSkinEnabled");
+    jointCountLocation_=glGetUniformLocation(program_,"uJointCount");
+    jointPaletteLocation_=glGetUniformLocation(program_,"uJointPalette");
+    glGenTextures(1,&jointPaletteTexture_);
+    glBindTexture(GL_TEXTURE_2D,jointPaletteTexture_);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,4,256,0,GL_RGBA,GL_FLOAT,nullptr);
+    glBindTexture(GL_TEXTURE_2D,0);
 
     const std::array<Mesh,4> sourceMeshes={
         MeshFactory::cube(),MeshFactory::sphere(),MeshFactory::plane(),MeshFactory::cylinder()
@@ -791,7 +841,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,shadowTexture_);glUniform1i(shadowMapLocation_,0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);glUniform1i(environmentMapLocation_,1);
     const auto drawPart=[&](const GpuMesh& mesh,const Material& material,GLuint texture,
-                             const Matrix4& model,const Matrix4& mvp) {
+                             const Matrix4& model,const Matrix4& mvp,const std::vector<Matrix4>* palette) {
         if(!mesh.vao)return;
         glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());
         glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
@@ -800,25 +850,55 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
         glUniform1f(metallicLocation_,material.metallic);
         glUniform1i(hasTextureLocation_,texture?1:0);
         glUniform1i(albedoTextureLocation_,2);
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D,texture);
+        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,texture);
+        uploadSkinPalette(palette);
         glBindVertexArray(mesh.vao);
         glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
     };
     for(const auto& object:scene.objects) {
         const GLuint objectEnvironment=(object.vehicleEnabled&&reflectionReady_)?reflectionCube_:environmentCube_;
         glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,objectEnvironment);
-        const Matrix4 model=modelFor(object,elapsedSeconds),mvp=projection_*view*model;
+        const Matrix4 objectModel=modelFor(object,elapsedSeconds);
         const auto imported=models_.find(object.modelPath);
         if(!object.modelPath.empty()&&imported!=models_.end()) {
-            for(const auto& primitive:imported->second.primitives) {
+            const GpuModel& gpu=imported->second;
+            std::vector<Matrix4> nodeWorld;
+            const bool poseReady=evaluateAnimationPose(gpu.rig,0U,elapsedSeconds,true,nodeWorld);
+            for(const auto& primitive:gpu.primitives) {
                 GLuint texture=0;
                 if(primitive.textureIndex>=0&&
-                   static_cast<std::size_t>(primitive.textureIndex)<imported->second.textures.size())
-                    texture=imported->second.textures[static_cast<std::size_t>(primitive.textureIndex)];
-                drawPart(primitive.mesh,primitive.material,texture,model,mvp);
+                   static_cast<std::size_t>(primitive.textureIndex)<gpu.textures.size())
+                    texture=gpu.textures[static_cast<std::size_t>(primitive.textureIndex)];
+                Matrix4 model=objectModel;
+                const std::vector<Matrix4>* palette=nullptr;
+                std::vector<Matrix4> skinPalette;
+                if(primitive.skinIndex>=0&&poseReady&&primitive.nodeIndex>=0&&
+                   static_cast<std::size_t>(primitive.skinIndex)<gpu.rig.skins.size()&&
+                   static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()) {
+                    const ImportedSkin& skin=gpu.rig.skins[static_cast<std::size_t>(primitive.skinIndex)];
+                    const Matrix4 meshNodeWorld=nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
+                    Matrix4 inverseMesh;
+                    if(meshNodeWorld.inverse(inverseMesh)) {
+                        model=objectModel*meshNodeWorld;
+                        skinPalette.reserve(skin.joints.size());
+                        for(std::size_t joint=0;joint<skin.joints.size();++joint) {
+                            const std::uint32_t nodeIndex=skin.joints[joint];
+                            if(nodeIndex>=nodeWorld.size()) { skinPalette.clear();break; }
+                            const Matrix4 inverseBind=joint<skin.inverseBindMatrices.size()?
+                                skin.inverseBindMatrices[joint]:Matrix4::identity();
+                            skinPalette.push_back(inverseMesh*nodeWorld[nodeIndex]*inverseBind);
+                        }
+                        if(skinPalette.size()==skin.joints.size()&&!skinPalette.empty())palette=&skinPalette;
+                    }
+                }
+                if(primitive.skinIndex<0&&primitive.nodeIndex>=0&&poseReady&&
+                   static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size())
+                    model=objectModel*nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
+                const Matrix4 mvp=projection_*view*model;
+                drawPart(primitive.mesh,primitive.material,texture,model,mvp,palette);
             }
         } else {
+            const Matrix4 mvp=projection_*view*objectModel;
             const std::size_t i=static_cast<std::size_t>(object.type);
             if(i>=meshes_.size())continue;
             GLuint texture=0;
@@ -826,7 +906,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                 const auto found=textures_.find(object.textureName);
                 if(found!=textures_.end())texture=found->second;
             }
-            drawPart(meshes_[i],object.material,texture,model,mvp);
+            drawPart(meshes_[i],object.material,texture,objectModel,mvp,nullptr);
         }
     }
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
@@ -1239,6 +1319,8 @@ void GLES3Renderer::dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,i
 
 void GLES3Renderer::shutdown() noexcept {
     for(auto& mesh:meshes_) shutdownMesh(mesh);
+    if(jointPaletteTexture_)glDeleteTextures(1,&jointPaletteTexture_);
+    jointPaletteTexture_=0;
     for(auto& model:models_) {
         for(auto& primitive:model.second.primitives)shutdownMesh(primitive.mesh);
         for(auto texture:model.second.textures)if(texture)glDeleteTextures(1,&texture);
@@ -1249,6 +1331,7 @@ void GLES3Renderer::shutdown() noexcept {
     if(skyboxProgram_)glDeleteProgram(skyboxProgram_);
     skyboxProgram_=0;skyboxViewProjectionLocation_=skyboxEnvironmentLocation_=-1;
     albedoTextureLocation_=hasTextureLocation_=-1;
+    skinEnabledLocation_=jointCountLocation_=jointPaletteLocation_=-1;
     if(shadowTexture_)glDeleteTextures(1,&shadowTexture_);
     if(shadowFramebuffer_)glDeleteFramebuffers(1,&shadowFramebuffer_);
     if(environmentCube_)glDeleteTextures(1,&environmentCube_);
