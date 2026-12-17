@@ -13,3 +13,5 @@
 #include "kix/script/LuaRuntime.hpp"
 #include "kix/assets/ModelImporter.hpp"
 #include "kix/physics/PhysicsWorld.hpp"
+
+#include "kix/physics/PhysicsWorld.hpp"

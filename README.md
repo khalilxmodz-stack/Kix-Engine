@@ -1,96 +1,66 @@
 # Kix Engine — Single-Game Runtime
 
-Kix Engine is now being developed for **one specific Android open-world action/driving game** inspired by the scale and feel of Payback 2 and Payback 3. It is not intended to become a general-purpose game-making editor or a competitor to Godot or Unity.
+Kix Engine is being developed for one Android open-world action/driving game. It is not intended to become a general-purpose editor. Its engineering goal is physically grounded real-time simulation and a high-quality renderer suitable for mobile hardware.
 
-The technical priorities are deliberately narrow:
+## Current runtime foundation
 
-1. Responsive vehicle and character movement.
-2. Convincing rigid-body contacts, friction, suspension and collision.
-3. High-quality PBR materials, lighting, shadows and reflections.
-4. Large but carefully streamed environments that fit mobile hardware.
-5. A stable Android runtime for ARM32 and ARM64.
+- C++17, OpenGL ES 3.0, Android ARM32/ARM64.
+- Lua gameplay scripts.
+- OBJ and glTF 2.0 / GLB static mesh import.
+- PNG and JPEG texture decoding.
+- PBR GGX lighting, shadow mapping and image-based environment reflections.
+- Three-dimensional collision shapes: oriented boxes, spheres, capsules and planes.
+- Oriented-box collision using the 15-axis separating-axis test (SAT).
+- Sphere/box and capsule/box/sphere narrow-phase contact routines.
+- Sweep-and-prune broadphase to reduce candidate collision pairs.
+- Fixed substeps, restitution, friction impulses, mass weighting and angular impulses that can create spin during off-centre impacts.
+- Capsule character controller with stair stepping, slope limits and ground snapping.
+- Four-wheel vehicle dynamics with suspension springs/dampers, anti-roll transfer, steering, tire friction limits, throttle and braking.
 
-The old scene editor remains as a development/debugging surface while the game runtime is built. Generic authoring features are no longer the product goal.
+## Physics design notes
 
-## Current foundation — 0.9.0
+The custom solver is an in-development real-time game simulation, not a validated engineering or crash-analysis solver. It uses simplified convex collision primitives and an impulse-based solver. Complex mesh collision, continuous collision detection for every shape, robust stacked-body stability, tire relaxation, wheel spin inertia, deformable chassis, soft bodies and fluid simulation remain future work.
 
-- C++17 runtime and OpenGL ES 3.0 renderer.
-- Android NativeActivity build for armeabi-v7a and arm64-v8a.
-- Lua 5.5 gameplay scripting with bounded source size and instruction budgets.
-- OBJ mesh import, including triangulated faces, normals, UVs and basic MTL diffuse materials.
-- glTF 2.0 / GLB static triangle mesh import, node transforms, PBR base colour/metallic/roughness and external or embedded image data.
-- PNG and JPEG image decoding for imported base-colour textures.
-- Renderer upload and draw path for imported meshes, materials and textures.
-- Rigid-body properties: static, dynamic and kinematic body types, mass, friction, restitution, damping and gravity scale.
-- Fixed 60 Hz substeps, AABB contact resolution, inverse-mass separation and normal/friction impulses.
-- A capsule-sized character controller with gravity, jumping, horizontal movement, wall blocking and a basic step attempt.
-- PBR/GGX shading, shadow mapping and a higher-detail studio image-based lighting cubemap with softbox highlights.
-- Scene saves retain model paths and rigid-body settings.
+The current vehicle model uses wheel contact against the configured ground height. Terrain raycasts and wheel-to-world collision queries are the next step before treating the vehicle model as complete.
 
-## Importing a model on Android
+## Rendering notes
 
-Place model files inside the app-specific external files directory:
+Current reflections use a generated studio cubemap as image-based lighting. Screen-space reflections, dynamic scene-captured reflection probes, physically based exposure and temporal denoising are not yet implemented.
 
-Android/data/com.kix.engine/files/models/
+## Animation notes
 
-For OBJ, copy the .obj, its .mtl file and referenced image files together. For glTF, copy the .gltf plus its referenced .bin and image files, or use a self-contained .glb.
+OBJ/glTF static triangle geometry is supported. glTF skinning, skeletal animation clips and animation blending are not yet implemented.
 
-A scene object may refer to a model like this:
+## Model and scene data
+
+Model assets belong under the Android app's external files models directory. Scene Lua can set model = "models/vehicle.glb" and physics body properties:
 
 ~~~lua
-{
-    type = "cube",
-    name = "Player Vehicle",
-    model = "models/player_car.glb",
-    position = {x = 0, y = 1, z = 0},
-    scale = {x = 1, y = 1, z = 1},
-    body = {
-        type = "dynamic",
-        mass = 1200,
-        friction = 0.8,
-        restitution = 0.08,
-        linear_damping = 0.12,
-        gravity_scale = 1.0,
-        use_gravity = true
-    },
-    collision = true
+body = {
+  type = "dynamic",
+  shape = "box", -- box, sphere, capsule, plane
+  radius = 0.5,
+  height = 1.8,
+  mass = 1200,
+  friction = 0.8,
+  restitution = 0.08,
+  linear_damping = 0.12,
+  angular_damping = 0.08,
+  angular_velocity = {x=0, y=0, z=0},
+  gravity_scale = 1.0,
+  use_gravity = true
 }
 ~~~
 
-The Android runtime resolves relative model paths from the app-specific external files directory and uploads the imported geometry and textures after the GLES context is created. There is not yet an in-app document picker; edit the scene reference and copy files into the folder.
-
-## C++ runtime APIs
-
-ModelImporter::load(path, model, &error) loads .obj, .gltf or .glb assets into ImportedModel. GLES3Renderer::loadModel(key, model, &error) uploads the imported model. A SceneObjectSpec::modelPath matching that key selects it during rendering.
-
-PhysicsWorld::step(scene, velocities, dt, groundY) advances rigid bodies. CharacterController can move a selected scene object by stable object ID and exposes jump(), grounded() and velocity().
-
-## What this is not yet
-
-This is a foundation, not a completed Payback-like game and not yet a production physics engine.
-
-- OBJ/glTF support currently imports static triangle geometry. Skeletal animation, skinning, morph targets, mesh compression and glTF animation clips are not implemented.
-- PNG/JPEG are decoded for albedo textures. Normal, metallic-roughness, emissive and occlusion texture maps are not yet wired into the material pipeline.
-- The current rigid-body narrow phase uses AABB contacts and pairwise checks. It is suitable for early gameplay prototypes, not hundreds of moving bodies.
-- The character controller is a lightweight capsule-sized collision approximation; it is not a full character motor with robust slope, stair and moving-platform handling.
-- Reflections currently use image-based lighting from a generated studio environment. They are stronger and more detailed than the old single-light cubemap, but are not screen-space reflections, real-time scene probes or ray tracing.
-- Vehicle suspension, tire friction, drivetrain, damage, traffic AI, pedestrian AI, navigation, audio, mission systems and world streaming remain future work.
-- CI success does not replace testing on the target Android phones and GPUs.
+C++ provides PhysicsWorld, CharacterController and VehicleDynamics APIs in the physics module.
 
 ## Build and test
 
-Requirements: Android SDK Platform 35, NDK 27.2.12479018, CMake 3.22.1, JDK 17 and Gradle 8.9.
-
 ~~~sh
 gradle --no-daemon :app:assembleDebug
-
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ~~~
 
-CMake downloads official Lua 5.5.1 sources and verifies the SHA-256 digest. cgltf 1.15 and stb_image are vendored under third_party/; their license notices remain with their upstream headers and in THIRD_PARTY_NOTICES.txt.
-
-## Project license
-
-The original Kix Engine code is released under The Unlicense. Third-party components retain their own licenses. The project is provided "AS IS", without warranty.
+CI success is necessary but does not replace physical-device testing across the supported Android GPU and CPU families. The original Kix Engine code is released under The Unlicense; third-party components retain their own licenses.

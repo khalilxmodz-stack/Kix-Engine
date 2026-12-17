@@ -8,6 +8,7 @@ struct Vector3 {
     constexpr Vector3(float xv, float yv, float zv) noexcept : x(xv), y(yv), z(zv) {}
     constexpr Vector3 operator+(const Vector3& r) const noexcept { return {x+r.x,y+r.y,z+r.z}; }
     constexpr Vector3 operator-(const Vector3& r) const noexcept { return {x-r.x,y-r.y,z-r.z}; }
+    constexpr Vector3 operator-() const noexcept { return {-x,-y,-z}; }
     constexpr Vector3 operator*(float s) const noexcept { return {x*s,y*s,z*s}; }
     Vector3 operator/(float s) const {
         if (std::abs(s)<=1.0e-8f) throw std::invalid_argument("Vector3 division by zero");

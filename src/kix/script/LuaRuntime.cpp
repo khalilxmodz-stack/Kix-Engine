@@ -235,7 +235,17 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
                 else if(bodyType=="dynamic") object.rigidBody.type=RigidBodyType::Dynamic;
                 else if(bodyType=="kinematic") object.rigidBody.type=RigidBodyType::Kinematic;
                 else return fail("scene object body.type must be static, dynamic or kinematic");
-                if(!readNumber(state_,-1,"mass",object.rigidBody.mass) ||
+                const std::string shape=readString(state_,-1,"shape","box");
+                if(shape=="box") object.rigidBody.shape=CollisionShape::Box;
+                else if(shape=="sphere") object.rigidBody.shape=CollisionShape::Sphere;
+                else if(shape=="capsule") object.rigidBody.shape=CollisionShape::Capsule;
+                else if(shape=="plane") object.rigidBody.shape=CollisionShape::Plane;
+                else return fail("scene object body.shape must be box, sphere, capsule or plane");
+                if(!readNumber(state_,-1,"radius",object.rigidBody.colliderRadius) ||
+                   !readNumber(state_,-1,"height",object.rigidBody.colliderHeight) ||
+                   !readNumber(state_,-1,"angular_damping",object.rigidBody.angularDamping) ||
+                   !readVector(state_,-1,"angular_velocity",object.rigidBody.angularVelocity) ||
+                   !readNumber(state_,-1,"mass",object.rigidBody.mass) ||
                    !readNumber(state_,-1,"friction",object.rigidBody.friction) ||
                    !readNumber(state_,-1,"restitution",object.rigidBody.restitution) ||
                    !readNumber(state_,-1,"linear_damping",object.rigidBody.linearDamping) ||
@@ -253,6 +263,9 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
             object.rigidBody.friction=std::clamp(object.rigidBody.friction,0.0f,2.0f);
             object.rigidBody.restitution=std::clamp(object.rigidBody.restitution,0.0f,1.0f);
             object.rigidBody.linearDamping=std::clamp(object.rigidBody.linearDamping,0.0f,20.0f);
+            object.rigidBody.angularDamping=std::clamp(object.rigidBody.angularDamping,0.0f,20.0f);
+            object.rigidBody.colliderRadius=std::clamp(object.rigidBody.colliderRadius,0.01f,20.0f);
+            object.rigidBody.colliderHeight=std::clamp(object.rigidBody.colliderHeight,object.rigidBody.colliderRadius*2.0f,100.0f);
             object.rigidBody.gravityScale=std::clamp(object.rigidBody.gravityScale,0.0f,4.0f);
             object.material.baseColor.x=std::clamp(object.material.baseColor.x,0.0f,1.0f);
             object.material.baseColor.y=std::clamp(object.material.baseColor.y,0.0f,1.0f);
@@ -392,7 +405,10 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
            <<", mass="<<o.rigidBody.mass<<", friction="<<o.rigidBody.friction
            <<", restitution="<<o.rigidBody.restitution<<", linear_damping="<<o.rigidBody.linearDamping
            <<", gravity_scale="<<o.rigidBody.gravityScale
-           <<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")<<"}},\n";
+           <<", shape="<<quote(o.rigidBody.shape==CollisionShape::Sphere?"sphere":(o.rigidBody.shape==CollisionShape::Capsule?"capsule":(o.rigidBody.shape==CollisionShape::Plane?"plane":"box")))
+           <<", radius="<<o.rigidBody.colliderRadius<<", height="<<o.rigidBody.colliderHeight
+           <<", angular_damping="<<o.rigidBody.angularDamping<<", angular_velocity=";writeVector(out,o.rigidBody.angularVelocity);
+        out<<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")<<"}},\n";
     }
     out<<"  }\n}\n";return out.str();
 }

@@ -141,8 +141,9 @@ scene = {
      rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
      color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
      collision=true,texture="checker",model="models/car.glb",
-     body={type="dynamic",mass=850,friction=0.8,restitution=0.2,
-           linear_damping=0.1,gravity_scale=1.0,use_gravity=true}},
+     body={type="dynamic",shape="sphere",radius=0.55,height=1.2,mass=850,friction=0.8,restitution=0.2,
+           linear_damping=0.1,angular_damping=0.2,angular_velocity={x=0.1,y=0,z=0},
+           gravity_scale=1.0,use_gravity=true}},
     {id=42,parent=41,type="plane",name="Floor",position={x=0,y=-1,z=0}}
   }
 }
@@ -179,6 +180,9 @@ end
     CHECK(near(scene.objects[0].rigidBody.mass,850.0f));
     CHECK(near(scene.objects[0].rigidBody.friction,0.8f));
     CHECK(near(scene.objects[0].rigidBody.restitution,0.2f));
+    CHECK(scene.objects[0].rigidBody.shape==kix::CollisionShape::Sphere);
+    CHECK(near(scene.objects[0].rigidBody.colliderRadius,0.55f));
+    CHECK(near(scene.objects[0].rigidBody.angularDamping,0.2f));
     CHECK(lua.loadScript(gameScript,&error));
     std::array<bool,16> keys{};
     CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,keys,&error));
@@ -199,6 +203,9 @@ end
     CHECK(near(restored.objects[0].rigidBody.mass,850.0f));
     CHECK(near(restored.objects[0].rigidBody.friction,0.8f));
     CHECK(near(restored.objects[0].rigidBody.restitution,0.2f));
+    CHECK(restored.objects[0].rigidBody.shape==kix::CollisionShape::Sphere);
+    CHECK(near(restored.objects[0].rigidBody.colliderRadius,0.55f));
+    CHECK(near(restored.objects[0].rigidBody.angularDamping,0.2f));
     CHECK(near(restored.objects[0].position.x,0.2f));
     CHECK(!restored.skyboxEnabled);
     CHECK(!lua.loadScript("function update(\n",&error));
@@ -371,6 +378,58 @@ void testCharacterController() {
     CHECK(controller.grounded());
 }
 
+
+void testThreeDimensionalCollisionShapes() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec sphere,box;
+    sphere.name="Sphere";sphere.rigidBody.shape=kix::CollisionShape::Sphere;
+    sphere.rigidBody.colliderRadius=0.6f;sphere.position={0.8f,3.0f,0.0f};
+    sphere.collisionEnabled=true;
+    box.name="Rotated Box";box.position={0.0f,3.0f,0.0f};box.scale={1.0f,0.5f,0.5f};
+    box.rotationDegrees.y=35.0f;box.collisionEnabled=true;
+    box.rigidBody.type=kix::RigidBodyType::Static;
+    CHECK(scene.addObject(sphere));CHECK(scene.addObject(box));
+    std::vector<kix::Vector3> velocities(2);
+    kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-100.0f);
+    CHECK((scene.objects[0].position-scene.objects[1].position).length()>0.6f);
+
+    kix::SceneDocument angular;
+    kix::SceneObjectSpec moving,wall;
+    moving.position={0.0f,2.0f,0.0f};moving.collisionEnabled=true;
+    wall.position={1.0f,2.5f,0.0f};wall.scale={0.5f,2.0f,2.0f};
+    wall.rigidBody.type=kix::RigidBodyType::Static;wall.collisionEnabled=true;
+    CHECK(angular.addObject(moving));CHECK(angular.addObject(wall));
+    std::vector<kix::Vector3> v(2);v[0]={5.0f,0.0f,0.0f};
+    kix::PhysicsWorld::step(angular,v,1.0f/60.0f,-100.0f);
+    CHECK(angular.objects[0].rigidBody.angularVelocity.length()>0.001f);
+}
+
+void testFourWheelVehicleDynamics() {
+    kix::SceneDocument scene;kix::SceneObjectSpec chassis;
+    chassis.name="Vehicle";chassis.position={-0.15f,0.0f,0.0f};chassis.collisionEnabled=true;
+    chassis.scale={0.9f,0.35f,1.8f};chassis.rigidBody.type=kix::RigidBodyType::Dynamic;
+    CHECK(scene.addObject(chassis));
+    kix::VehicleDynamics vehicle;kix::VehicleState state;kix::VehicleInput input;input.throttle=1.0f;
+    for(int i=0;i<180;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
+    CHECK(state.linearVelocity.z<0.0f);
+    input.throttle=0.0f;input.brake=1.0f;const float before=state.linearVelocity.length();
+    for(int i=0;i<60;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
+    CHECK(state.linearVelocity.length()<before);
+}
+
+void testCharacterStepAndSlopeConfiguration() {
+    kix::SceneDocument scene;kix::SceneObjectSpec player,step;
+    player.position={0.0f,-0.1f,0.0f};player.rigidBody.type=kix::RigidBodyType::Kinematic;
+    CHECK(scene.addObject(player));
+    step.name="Low Step";step.position={0.45f,-0.86f,0.0f};step.scale={0.35f,0.14f,1.0f};
+    step.rigidBody.type=kix::RigidBodyType::Static;step.collisionEnabled=true;
+    CHECK(scene.addObject(step));
+    kix::CharacterController controller;
+    for(int i=0;i<30;++i)CHECK(controller.move(scene,scene.objects[0].id,{1.0f,0.0f,0.0f},1.0f/60.0f,-1.0f));
+    CHECK(scene.objects[0].position.x>0.4f);
+    CHECK(controller.grounded());
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -385,7 +444,9 @@ void testInvalidArguments() {
 int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
     testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision();
-    testModelImporters(); testRigidBodyResponse(); testCharacterController(); testInvalidArguments();
+    testModelImporters(); testRigidBodyResponse(); testCharacterController();
+    testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testCharacterStepAndSlopeConfiguration();
+    testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";
     return 0;

@@ -11,14 +11,20 @@ namespace kix {
 using SceneObjectId = std::uint32_t;
 inline constexpr SceneObjectId invalidSceneObjectId = 0;
 enum class RigidBodyType : std::uint8_t { Static = 0, Dynamic = 1, Kinematic = 2 };
+enum class CollisionShape : std::uint8_t { Box = 0, Sphere = 1, Capsule = 2, Plane = 3 };
 
 struct RigidBody {
+    CollisionShape shape{CollisionShape::Box};
+    float colliderRadius{0.5f};
+    float colliderHeight{1.8f};
     RigidBodyType type{RigidBodyType::Dynamic};
     float mass{1.0f};
     float friction{0.65f};
     float restitution{0.04f};
     float linearDamping{0.03f};
     float gravityScale{1.0f};
+    float angularDamping{0.08f};
+    Vector3 angularVelocity{};
     bool useGravity{true};
 };
 

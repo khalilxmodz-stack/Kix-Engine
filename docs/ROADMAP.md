@@ -1,54 +1,45 @@
 # Kix Single-Game Runtime Roadmap
 
-The target is one Android open-world action/driving game, not a general-purpose game engine. Feature status reflects committed code and CI tests; CI is not physical-device verification.
+The target is one mobile open-world driving/action game. Work is prioritized around physical behavior rather than generic editor features.
 
-## 0.9.0 — Asset and physics foundation
-- [x] Static OBJ geometry import with UVs, normals, triangulation and basic MTL diffuse material support.
-- [x] glTF 2.0 / GLB static geometry import, node world transforms and PBR base material factors.
-- [x] PNG/JPEG base-colour image decoding and imported texture upload.
-- [x] Imported model draw path and shadow-map support.
-- [x] Per-object model path and persistent rigid-body parameters.
-- [x] Static, dynamic and kinematic rigid-body modes.
-- [x] Fixed-step simulation with AABB contacts, mass-weighted separation, restitution and friction impulses.
-- [x] Basic character controller with gravity, jump, movement, wall blocking and rudimentary step attempt.
-- [x] Higher-detail studio IBL with multiple softbox reflections.
+## Physics milestone
+- [x] Sphere, capsule, oriented-box and plane collision shape definitions.
+- [x] 15-axis SAT for oriented box vs oriented box.
+- [x] Sphere/sphere, sphere/box, capsule/sphere and capsule/box narrow-phase contacts.
+- [x] Sweep-and-prune broadphase.
+- [x] Mass-weighted penetration correction and restitution/friction impulses.
+- [x] Off-centre collision impulses can create angular velocity.
+- [x] Fixed-step integration and angular damping.
+- [x] Character capsule approximation, stair stepping, slope-angle limit and ground snapping.
+- [x] Four-wheel suspension springs/dampers, anti-roll load transfer, steering, tire-force limits, throttle and brakes.
 
-## 0.9.x — Driving-game physics
-- [ ] Dedicated vehicle body, four wheel contact points and suspension spring/damper model.
-- [ ] Tire grip curve, lateral slip, handbrake and traction/braking forces.
-- [ ] Drivetrain, gears, steering response and speed-sensitive steering.
-- [ ] Stable capsule controller with slope limits, stair stepping and moving-platform support.
-- [ ] Spatial broadphase (grid or dynamic AABB tree) to replace pairwise collision checks.
-- [ ] Collision layers, trigger volumes and ray/shape queries.
-- [ ] Debug overlays for velocity, contact normals, wheel forces and collision bounds.
+## Next physics work
+- [ ] Triangle mesh and convex-hull collision, with cooking/cache for static environment geometry.
+- [ ] Continuous collision detection and robust time-of-impact handling for fast bodies.
+- [ ] Contact manifolds with multiple points, warm starting and iterative solver passes.
+- [ ] Full friction tensor, rolling resistance, angular constraints and stable stacking.
+- [ ] Wheel raycasts against arbitrary scene geometry and heightfield terrain.
+- [ ] Wheel rotational inertia, tire slip curves, combined slip, relaxation and load sensitivity.
+- [ ] Engine torque curve, gearbox, differential, ABS and traction control.
+- [ ] Character sweep tests, proper capsule-vs-triangle movement, stable slopes and step-down.
+- [ ] Collision layers, triggers, raycasts, shape casts and debug visualizers.
 
-## 0.10 — Game rendering and assets
-- [ ] Normal, metallic-roughness, emissive and occlusion texture maps.
-- [ ] Normal mapping, tone mapping and colour grading.
-- [ ] Dynamic reflection probes for vehicles and selected environment locations.
-- [ ] Optional screen-space reflections with low-end fallback.
-- [ ] LODs, frustum culling, instancing and compressed mobile texture formats.
-- [ ] glTF animation clips and skeletal mesh support.
+## Rendering
+- [ ] Screen-space reflections with depth/normal/material buffers and mobile quality tiers.
+- [ ] Scene-captured reflection probes and probe blending.
+- [ ] HDR environment pipeline, exposure and tone mapping.
+- [ ] Normal/roughness/metallic/emissive texture maps and normal mapping.
+- [ ] GPU instancing, LODs and frustum/occlusion culling.
 
-## 0.11 — World and gameplay
-- [ ] Streaming city blocks, traffic lanes and pedestrian zones.
-- [ ] Vehicle and pedestrian AI, navigation and traffic signals.
-- [ ] Damage, weapons, pickups and mission triggers.
-- [ ] Audio, touch controls and optional controller support.
-- [ ] Save slots, performance telemetry and graphics quality settings.
+## Animation
+- [ ] glTF skins, joints and inverse-bind matrices.
+- [ ] Animation clips, keyframe interpolation and animation blending.
+- [ ] GPU skinning, attachment sockets and ragdoll handoff.
 
-## 1.0 — First playable game
-- [ ] One complete playable district.
-- [ ] Player vehicle, on-foot movement and vehicle entry/exit.
-- [ ] Traffic, police/chase prototype and several mission types.
-- [ ] Stable frame pacing and memory budgets on ARM32 and ARM64.
-- [ ] Repeatable install/build/release process and device QA.
+## Game runtime
+- [ ] World collision streaming, city blocks and terrain.
+- [ ] Character/vehicle enter-exit system, traffic and pedestrian AI.
+- [ ] Damage, missions, audio and save-game systems.
+- [ ] Profiling on actual ARM32 and ARM64 devices and GPU vendors.
 
-## Current constraints
-- Imported models are static meshes only; skeletal animation and morph targets are not supported.
-- OBJ MTL support currently handles diffuse colour, shininess-to-roughness conversion and map_Kd.
-- glTF texture import currently wires only the base-colour image.
-- Rigid-body collision is AABB-based and uses pairwise object checks.
-- The character controller is a capsule-sized AABB approximation.
-- Reflections use a generated studio cubemap, not scene-captured probes or SSR.
-- Android model files are currently loaded from the app-specific external models/ directory referenced by scene Lua; an in-app document picker is not included.
+The current physics solver remains a custom real-time approximation and is not a validated engineering simulation. The vehicle suspension currently samples the configured ground plane; wheel collision against arbitrary world geometry is not finished.

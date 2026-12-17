@@ -1,0 +1,42 @@
+# Physics Runtime
+
+## Collision shapes
+
+Each scene object has a rigid-body description. Supported collision shapes are Box, Sphere, Capsule and Plane. Boxes are oriented using the object's Euler rotation; their narrow phase uses the 15 possible separating axes. Broadphase bounds are world-space AABBs, but narrow-phase box contacts are oriented.
+
+Sphere-box and capsule-box contacts use local-space closest-point routines. Capsule-capsule uses segment-segment closest points. Planes may be rotated and use their transformed local up vector.
+
+The broadphase sorts collider bounds by minimum X and only visits pairs whose X ranges overlap. A Y/Z bounds check rejects distant pairs before narrow phase.
+
+## Rigid-body response
+
+Dynamic bodies have mass, linear/angular damping, gravity scale, friction and restitution. A contact impulse is applied at an approximate contact point; the solver includes inverse mass and a diagonal box inertia approximation to produce angular response during off-centre impacts.
+
+This is a game-runtime solver under active development. It does not yet provide a full manifold solver, robust stacking, continuous collision detection for every shape, deformable bodies or triangle mesh collision.
+
+## Character movement
+
+The character controller uses a capsule-shaped collision approximation, substepped movement, wall sliding, a step-height attempt, walkable-plane slope limit and ground snap. Arbitrary triangle mesh sweeps and moving-platform support remain future work.
+
+## Vehicle dynamics
+
+VehicleDynamics models four wheels, suspension compression, spring/damper force, anti-roll load transfer, front steering, rear drive force, friction-limited lateral force, throttle, brake and handbrake. The current wheel-ground query uses the configured ground height; collision with non-flat terrain still needs raycasts or shape casts.
+
+## Data in Lua
+
+~~~lua
+body = {
+  type = "dynamic",
+  shape = "box", -- box, sphere, capsule or plane
+  radius = 0.5,
+  height = 1.8,
+  mass = 1200,
+  friction = 0.8,
+  restitution = 0.08,
+  linear_damping = 0.12,
+  angular_damping = 0.08,
+  angular_velocity = {x=0, y=0, z=0},
+  gravity_scale = 1.0,
+  use_gravity = true
+}
+~~~
