@@ -45,3 +45,10 @@ body = {
 ## Android runtime wiring
 
 A scene object with vehicle = true is driven by the native VehicleDynamics step while the application RUN simulation is active. The engine does not also integrate that chassis as an ordinary free rigid body; the general physics world still includes it in collision broadphase/contact response. The single-game runtime forwards the virtual joystick and mapped keyboard values to throttle, steering, brake and handbrake.
+
+
+## Dynamic reflection probe
+
+The renderer creates one local cubemap around the first object marked vehicle = true. It captures one cube face per frame at 96×96, excludes the vehicle from the capture to prevent self-reflection, uses the existing PBR pipeline to render surrounding scene geometry into the probe, and samples the mipmapped cubemap for the vehicle material. The capture is incremental and refreshed over six frames.
+
+This is not SSR. Screen-space ray marching, temporal filtering, probe grids and support for multiple moving probes are not yet implemented.

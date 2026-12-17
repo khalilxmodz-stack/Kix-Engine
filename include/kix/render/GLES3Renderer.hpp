@@ -43,6 +43,8 @@ private:
     bool uploadMesh(GpuMesh& target,const Mesh& mesh);
     void shutdownMesh(GpuMesh& mesh) noexcept;
     bool createEnvironmentMap(std::string* error);
+    bool createReflectionProbe(std::string* error);
+    void captureReflectionProbe(const SceneDocument& scene,float elapsedSeconds);
     bool createShadowMap(std::string* error);
     void renderShadowMap(const SceneDocument& scene,float elapsedSeconds);
     void drawGround(const SceneDocument& scene);
@@ -54,6 +56,7 @@ private:
     unsigned int uiProgram_{0},uiVertexArray_{0},uiVertexBuffer_{0};
     unsigned int gridProgram_{0},gridVertexArray_{0},gridVertexBuffer_{0};
     unsigned int shadowProgram_{0},shadowFramebuffer_{0},shadowTexture_{0},environmentCube_{0};
+    unsigned int reflectionCube_{0},reflectionFramebuffer_{0},reflectionDepthBuffer_{0};
     int gridViewProjectionLocation_{-1};
     int skyboxViewProjectionLocation_{-1},skyboxEnvironmentLocation_{-1};
     int albedoTextureLocation_{-1},hasTextureLocation_{-1};
@@ -68,6 +71,10 @@ private:
     Matrix4 projection_{Matrix4::identity()};
     int width_{1},height_{1};
     bool shadowsReady_{false};
+    bool reflectionReady_{false};
+    int reflectionFace_{0};
+    Vector3 reflectionProbePosition_{};
     static constexpr int shadowResolution_=1024;
+    static constexpr int reflectionResolution_=96;
 };
 } // namespace kix

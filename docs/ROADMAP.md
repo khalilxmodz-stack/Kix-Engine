@@ -27,7 +27,8 @@ The target is one mobile open-world driving/action game. Work is prioritized aro
 
 ## Rendering
 - [ ] Screen-space reflections with depth/normal/material buffers and mobile quality tiers.
-- [ ] Scene-captured reflection probes and probe blending.
+- [x] Dynamic 96×96 scene-captured vehicle cubemap probe, updated one face per frame.
+- [ ] Probe grids, multi-probe blending and moving-object probe updates.
 - [ ] HDR environment pipeline, exposure and tone mapping.
 - [ ] Normal/roughness/metallic/emissive texture maps and normal mapping.
 - [ ] GPU instancing, LODs and frustum/occlusion culling.

@@ -57,9 +57,13 @@ GLuint linkProgram(const char* vertexSource,const char* fragmentSource,std::stri
     return program;
 }
 
-Matrix4 makeLookAt(const Vector3& eye,const Vector3& target) {
+Matrix4 makeLookAt(const Vector3& eye,const Vector3& target,const Vector3& upHint={0,1,0}) {
     Vector3 f=(target-eye).normalized(); if(f.lengthSquared()<1.0e-8f)f={0,0,-1};
-    Vector3 r=Vector3::cross(f,{0,1,0}).normalized(); if(r.lengthSquared()<1.0e-8f)r={1,0,0};
+    Vector3 r=Vector3::cross(f,upHint).normalized();
+    if(r.lengthSquared()<1.0e-8f) {
+        const Vector3 fallback=std::abs(f.y)<0.9f?Vector3{0,1,0}:Vector3{0,0,1};
+        r=Vector3::cross(f,fallback).normalized();
+    }
     const Vector3 u=Vector3::cross(r,f).normalized(); Matrix4 m=Matrix4::identity();
     m.at(0,0)=r.x;m.at(0,1)=r.y;m.at(0,2)=r.z;m.at(0,3)=-Vector3::dot(r,eye);
     m.at(1,0)=u.x;m.at(1,1)=u.y;m.at(1,2)=u.z;m.at(1,3)=-Vector3::dot(u,eye);
@@ -381,6 +385,179 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
     return true;
 }
 
+bool GLES3Renderer::createReflectionProbe(std::string* error) {
+    glGenTextures(1,&reflectionCube_);
+    glBindTexture(GL_TEXTURE_CUBE_MAP,reflectionCube_);
+    for(int face=0;face<6;++face) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+static_cast<GLenum>(face),0,GL_RGBA8,
+                     reflectionResolution_,reflectionResolution_,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1,&reflectionFramebuffer_);
+    glGenRenderbuffers(1,&reflectionDepthBuffer_);
+    glBindRenderbuffer(GL_RENDERBUFFER,reflectionDepthBuffer_);
+    glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,reflectionResolution_,reflectionResolution_);
+    glBindFramebuffer(GL_FRAMEBUFFER,reflectionFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X,
+                            reflectionCube_,0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,reflectionDepthBuffer_);
+    const GLenum draw=GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1,&draw);
+    const GLenum status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glBindRenderbuffer(GL_RENDERBUFFER,0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP,0);
+    if(status!=GL_FRAMEBUFFER_COMPLETE||!reflectionCube_||!reflectionFramebuffer_||!reflectionDepthBuffer_) {
+        if(error)*error="Dynamic reflection probe framebuffer unavailable: "+std::to_string(status);
+        if(reflectionDepthBuffer_)glDeleteRenderbuffers(1,&reflectionDepthBuffer_);
+        if(reflectionFramebuffer_)glDeleteFramebuffers(1,&reflectionFramebuffer_);
+        if(reflectionCube_)glDeleteTextures(1,&reflectionCube_);
+        reflectionDepthBuffer_=reflectionFramebuffer_=reflectionCube_=0;
+        return false;
+    }
+    if(error)error->clear();
+    return true;
+}
+
+void GLES3Renderer::captureReflectionProbe(const SceneDocument& scene,float elapsedSeconds) {
+    if(!reflectionCube_||!reflectionFramebuffer_||!reflectionDepthBuffer_)return;
+    const SceneObjectSpec* reflective=nullptr;
+    for(const auto& object:scene.objects) {
+        if(object.vehicleEnabled) { reflective=&object;break; }
+    }
+    if(!reflective)return;
+
+    static const std::array<Vector3,6> directions={{
+        {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}
+    }};
+    static const std::array<Vector3,6> upVectors={{
+        {0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}
+    }};
+    if(reflectionFace_==0)reflectionProbePosition_=reflective->position+Vector3{0,0.30f,0};
+
+    const Matrix4 view=makeLookAt(reflectionProbePosition_,
+                                  reflectionProbePosition_+directions[static_cast<std::size_t>(reflectionFace_)],
+                                  upVectors[static_cast<std::size_t>(reflectionFace_)]);
+    const Matrix4 probeProjection=Matrix4::perspective(1.57079632679f,1.0f,0.08f,85.0f);
+    glBindFramebuffer(GL_FRAMEBUFFER,reflectionFramebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_CUBE_MAP_POSITIVE_X+static_cast<GLenum>(reflectionFace_),reflectionCube_,0);
+    const GLenum draw=GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1,&draw);
+    if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        reflectionReady_=false;
+        reflectionFace_=0;
+        return;
+    }
+    glViewport(0,0,reflectionResolution_,reflectionResolution_);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.08f,0.10f,0.13f,1.0f);
+    glClearDepthf(1.0f);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+
+    if(scene.skyboxEnabled&&skyboxProgram_&&meshes_[0].vao) {
+        Matrix4 skyView=view;
+        skyView.at(0,3)=0.0f;skyView.at(1,3)=0.0f;skyView.at(2,3)=0.0f;
+        const Matrix4 vp=probeProjection*skyView;
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+        glUseProgram(skyboxProgram_);
+        glUniformMatrix4fv(skyboxViewProjectionLocation_,1,GL_FALSE,vp.data());
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
+        glUniform1i(skyboxEnvironmentLocation_,1);
+        glBindVertexArray(meshes_[0].vao);
+        glDrawElements(GL_TRIANGLES,meshes_[0].indexCount,GL_UNSIGNED_INT,nullptr);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+    }
+
+    glUseProgram(program_);
+    glUniform3f(cameraLocation_,reflectionProbePosition_.x,reflectionProbePosition_.y,reflectionProbePosition_.z);
+    const Matrix4 light=lightVP(scene);
+    glUniformMatrix4fv(lightViewProjectionLocation_,1,GL_FALSE,light.data());
+    glUniform1i(shadowsEnabledLocation_,shadowsReady_?1:0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,shadowTexture_);
+    glUniform1i(shadowMapLocation_,0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_CUBE_MAP,environmentCube_);
+    glUniform1i(environmentMapLocation_,1);
+    glUniform1i(hasTextureLocation_,0);
+    glUniform1i(albedoTextureLocation_,2);
+
+    // Capture the static world around the vehicle, but never sample the probe while
+    // writing it and never reflect the vehicle into its own cubemap.
+    const auto drawPart=[&](const GpuMesh& mesh,const Material& material,GLuint texture,
+                            const Matrix4& model) {
+        if(!mesh.vao)return;
+        const Matrix4 mvp=probeProjection*view*model;
+        glUniformMatrix4fv(mvpLocation_,1,GL_FALSE,mvp.data());
+        glUniformMatrix4fv(modelLocation_,1,GL_FALSE,model.data());
+        glUniform3f(colorLocation_,material.baseColor.x,material.baseColor.y,material.baseColor.z);
+        glUniform1f(roughnessLocation_,material.roughness);
+        glUniform1f(metallicLocation_,material.metallic);
+        glUniform1i(hasTextureLocation_,texture?1:0);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glBindVertexArray(mesh.vao);
+        glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
+    };
+
+    // A broad ground receiver makes nearby scenery readable in the vehicle paint.
+    const Matrix4 groundModel=Matrix4::translation({reflectionProbePosition_.x,-1.0f,reflectionProbePosition_.z})*
+                              Matrix4::scaling({500.0f,1.0f,500.0f});
+    Material groundMaterial;
+    groundMaterial.baseColor={0.56f,0.62f,0.67f};
+    groundMaterial.roughness=0.35f;
+    groundMaterial.metallic=0.05f;
+    drawPart(meshes_[2],groundMaterial,0,groundModel);
+
+    for(const auto& object:scene.objects) {
+        if(object.vehicleEnabled)continue;
+        const Matrix4 model=modelFor(object,elapsedSeconds);
+        const auto imported=models_.find(object.modelPath);
+        if(!object.modelPath.empty()&&imported!=models_.end()) {
+            for(const auto& primitive:imported->second.primitives) {
+                GLuint texture=0;
+                if(primitive.textureIndex>=0&&
+                   static_cast<std::size_t>(primitive.textureIndex)<imported->second.textures.size())
+                    texture=imported->second.textures[static_cast<std::size_t>(primitive.textureIndex)];
+                drawPart(primitive.mesh,primitive.material,texture,model);
+            }
+        } else {
+            const std::size_t meshIndex=static_cast<std::size_t>(object.type);
+            if(meshIndex>=meshes_.size())continue;
+            GLuint texture=0;
+            if(!object.textureName.empty()) {
+                const auto found=textures_.find(object.textureName);
+                if(found!=textures_.end())texture=found->second;
+            }
+            drawPart(meshes_[meshIndex],object.material,texture,model);
+        }
+    }
+
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glViewport(0,0,width_,height_);
+    glDepthFunc(GL_LEQUAL);
+    if(++reflectionFace_>=6) {
+        reflectionFace_=0;
+        glBindTexture(GL_TEXTURE_CUBE_MAP,reflectionCube_);
+        glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+        glBindTexture(GL_TEXTURE_CUBE_MAP,0);
+        reflectionReady_=true;
+    }
+}
+
 bool GLES3Renderer::createShadowMap(std::string* error) {
     static const char* vs="#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uModel;uniform mat4 uLightViewProjection;void main(){gl_Position=uLightViewProjection*uModel*vec4(aPosition,1.0);}\n";
     static const char* fs="#version 300 es\nprecision highp float;void main(){}\n";
@@ -457,6 +634,9 @@ bool GLES3Renderer::initialize(std::string* error) {
     }
 
     if(!createEnvironmentMap(error)) { shutdown(); return false; }
+    if(!createReflectionProbe(error)) {
+        if(error)error->clear();
+    }
     static const char* skyboxVS =
         "#version 300 es\nlayout(location=0) in vec3 aPosition;uniform mat4 uViewProjection;out vec3 vDirection;"
         "void main(){vDirection=aPosition;vec4 p=uViewProjection*vec4(aPosition,1.0);gl_Position=p.xyww;}\n";
@@ -601,6 +781,7 @@ void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeco
 void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
     glViewport(0,0,width_,height_);glClearColor(0.58f,0.72f,0.86f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     renderShadowMap(scene,elapsedSeconds);
+    captureReflectionProbe(scene,elapsedSeconds);
     const int viewX=leftPanelWidth(),viewWidth=std::max(1,width_-leftPanelWidth()-rightPanelWidth());
     const int viewHeight=std::max(1,height_-viewportTop());glViewport(viewX,0,viewWidth,viewHeight);glEnable(GL_DEPTH_TEST);
     const Matrix4 view=scene.camera.viewMatrix();drawSkybox(scene);drawGround(scene);glUseProgram(program_);
@@ -625,6 +806,8 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
         glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
     };
     for(const auto& object:scene.objects) {
+        const GLuint objectEnvironment=(object.vehicleEnabled&&reflectionReady_)?reflectionCube_:environmentCube_;
+        glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_CUBE_MAP,objectEnvironment);
         const Matrix4 model=modelFor(object,elapsedSeconds),mvp=projection_*view*model;
         const auto imported=models_.find(object.modelPath);
         if(!object.modelPath.empty()&&imported!=models_.end()) {
@@ -1069,6 +1252,11 @@ void GLES3Renderer::shutdown() noexcept {
     if(shadowTexture_)glDeleteTextures(1,&shadowTexture_);
     if(shadowFramebuffer_)glDeleteFramebuffers(1,&shadowFramebuffer_);
     if(environmentCube_)glDeleteTextures(1,&environmentCube_);
+    if(reflectionCube_)glDeleteTextures(1,&reflectionCube_);
+    if(reflectionFramebuffer_)glDeleteFramebuffers(1,&reflectionFramebuffer_);
+    if(reflectionDepthBuffer_)glDeleteRenderbuffers(1,&reflectionDepthBuffer_);
+    reflectionCube_=reflectionFramebuffer_=reflectionDepthBuffer_=0;
+    reflectionReady_=false;reflectionFace_=0;
     if(shadowProgram_)glDeleteProgram(shadowProgram_);
     shadowTexture_=shadowFramebuffer_=environmentCube_=shadowProgram_=0;
     shadowsReady_=false;

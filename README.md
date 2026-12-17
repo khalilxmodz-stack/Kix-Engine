@@ -8,7 +8,7 @@ Kix Engine is being developed for one Android open-world action/driving game. It
 - Lua gameplay scripts.
 - OBJ and glTF 2.0 / GLB static mesh import.
 - PNG and JPEG texture decoding.
-- PBR GGX lighting, shadow mapping and image-based environment reflections.
+- PBR GGX lighting, shadow mapping, studio image-based lighting and a dynamic 96×96 vehicle reflection probe captured one cube face per frame.
 - Three-dimensional collision shapes: oriented boxes, spheres, capsules and planes.
 - Oriented-box collision using the 15-axis separating-axis test (SAT).
 - Sphere/box and capsule/box/sphere narrow-phase contact routines.
@@ -71,3 +71,10 @@ CI success is necessary but does not replace physical-device testing across the 
 The starter Android scene is now a vehicle-physics test scene. Mark one scene object with vehicle = true; the native runtime routes the left virtual stick and keyboard input into VehicleDynamics. The default controls are forward/reverse on the stick Y axis, steering on X, WASD as digital overrides, Space for handbrake and J for brake. The vehicle dynamics owns the chassis integration while PhysicsWorld resolves contacts with static barriers and other rigid bodies.
 
 The included starter chassis is a primitive placeholder, not an imported production car mesh. The four-wheel force model currently samples the configured ground height; it is not yet performing wheel raycasts against arbitrary city geometry.
+
+
+## Dynamic vehicle reflections
+
+When a scene contains a vehicle-enabled object, the GLES renderer captures a low-resolution cubemap around the vehicle from the surrounding static scene. It updates one of the six cubemap faces per rendered frame, regenerates the mip chain after a full capture, excludes the vehicle itself from the capture, and uses the resulting probe for that vehicle's roughness-based PBR reflections. The capture is deliberately spread across frames to control mobile GPU cost.
+
+This is a dynamic local reflection probe, not screen-space reflections (SSR), ray tracing or a full reflection-probe grid. The probe currently captures the world around the player vehicle; arbitrary moving reflective objects and probe blending are future work.
