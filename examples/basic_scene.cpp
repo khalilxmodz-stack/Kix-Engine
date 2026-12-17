@@ -29,7 +29,7 @@ end
         std::cerr<<"Lua startup failed: "<<error<<'\n';
         return 1;
     }
-    lua.update(1.0f/60.0f,document,0,0.5f,-0.25f,true,{},&error);
+    lua.update(1.0f/60.0f,document,0,0.5f,-0.25f,true,0.0f,0.0f,&error);
     std::cout<<"Lua scene loaded: "<<document.name<<", objects="<<document.objects.size()<<'\n';
     std::cout<<"Lua save size: "<<kix::LuaRuntime::serializeScene(document).size()<<" bytes\n";
     return 0;
