@@ -10,6 +10,10 @@ Kix uses stable scene object IDs and a model property in Lua scene data.
 
 GPU skeletal skinning is supported for up to 256 joints per skin, with four vertex influences (JOINTS_0/WEIGHTS_0). The runtime evaluates node hierarchies and LINEAR, STEP and CUBICSPLINE translation/rotation/scale tracks; rotation LINEAR tracks use quaternion SLERP. The first animation clip loops automatically. Morph-target animation, JOINTS_1/WEIGHTS_1, Draco/Meshopt compression, multiple UV sets, normal/occlusion/emissive maps and alpha blend modes are not implemented. The color pass is GPU-skinned; shadow/reflection capture passes still use the unskinned mesh pose in this iteration.
 
+## Bundled car, city and NPC
+
+The root `kixEngine.zip` contains three models used in the default Android driving scene: `2023_bmw_m3_touring`, `ccity_building_set_1`, and `game_npc_character`. Gradle unpacks their complete folders (glTF, `.bin`, images and original `license.txt`) into generated APK assets. On first launch the NativeActivity copies these files to `<externalDataPath>/models/kixEngine/` using a generated asset manifest, so external glTF texture and buffer URIs resolve normally. Do not remove the license files or rename their relative texture paths.
+
 ## Android model location
 
 The NativeActivity checks:
@@ -20,7 +24,7 @@ A scene value of model = "models/vehicle.glb" resolves from <externalDataPath>/m
 
 For OBJ, keep the MTL and texture files alongside the OBJ with their relative names. For glTF, keep external .bin and image references at the same relative folder paths.
 
-There is no in-app SAF picker yet. Files must be placed in the app-specific external files directory using a file manager or ADB.
+The built-in driving scene uses the bundled paths automatically. Custom models can still be placed in the app-specific external files directory using a file manager or ADB; there is no in-app SAF picker yet.
 
 ## Import API
 

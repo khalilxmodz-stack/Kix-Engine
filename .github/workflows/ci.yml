@@ -54,6 +54,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Inspect bundled car, city and NPC models
+        run: python3 scripts/inspect_kixengine_assets.py
       - name: Build Android APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload Android APK

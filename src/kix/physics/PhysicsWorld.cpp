@@ -25,6 +25,8 @@ bool plane(const SceneObjectSpec& o) noexcept {
     return o.rigidBody.shape==CollisionShape::Plane||o.type==PrimitiveType::Plane;
 }
 Vector3 half(const SceneObjectSpec& o) noexcept {
+    if(o.colliderHalfExtents.x>0.0f&&o.colliderHalfExtents.y>0.0f&&o.colliderHalfExtents.z>0.0f)
+        return {o.colliderHalfExtents.x,o.colliderHalfExtents.y,o.colliderHalfExtents.z};
     return {std::max(0.01f,std::abs(o.scale.x)),std::max(0.01f,std::abs(o.scale.y)),
             std::max(0.01f,std::abs(o.scale.z))};
 }
@@ -711,6 +713,110 @@ std::shared_ptr<const CollisionMeshData> PhysicsWorld::buildTriangleMesh(const M
     return data;
 }
 
+
+bool PhysicsWorld::raycastStatic(const SceneDocument& scene,const Vector3& origin,const Vector3& direction,
+                                 float maxDistance,RaycastHit& hit,float groundY) noexcept {
+    const float directionLength=direction.length();
+    if(!std::isfinite(directionLength)||directionLength<1.0e-6f||
+       !std::isfinite(maxDistance)||maxDistance<=0.0f)return false;
+    const Vector3 dir=direction/directionLength;
+    float nearest=maxDistance;
+    bool found=false;
+    RaycastHit best{};
+    const auto accept=[&](float distance,const Vector3& point,const Vector3& normal,SceneObjectId objectId) {
+        if(!std::isfinite(distance)||distance<0.0f||distance>nearest)return;
+        const float n2=normal.lengthSquared();
+        if(n2<1.0e-8f)return;
+        nearest=distance;found=true;best.point=point;best.normal=normal/std::sqrt(n2);
+        best.distance=distance;best.objectId=objectId;
+    };
+    // The flat plane is only a fallback where no city/prop surface is hit.
+    if(std::isfinite(groundY)&&std::abs(dir.y)>1.0e-7f) {
+        const float distance=(groundY-origin.y)/dir.y;
+        if(distance>=0.0f&&distance<=nearest)
+            accept(distance,origin+dir*distance,{0.0f,dir.y<0.0f?1.0f:-1.0f,0.0f},invalidSceneObjectId);
+    }
+    for(const auto& object:scene.objects) {
+        if(!object.collisionEnabled||object.rigidBody.type!=RigidBodyType::Static)continue;
+        if(object.rigidBody.shape==CollisionShape::TriangleMesh&&object.collisionMesh&&
+           !object.collisionMesh->bvh.empty()) {
+            const Vector3 localStart=meshWorldToLocal(object,origin);
+            const Vector3 localEnd=meshWorldToLocal(object,origin+dir*nearest);
+            const Vector3 lo{std::min(localStart.x,localEnd.x)-0.03f,
+                             std::min(localStart.y,localEnd.y)-0.03f,
+                             std::min(localStart.z,localEnd.z)-0.03f};
+            const Vector3 hi{std::max(localStart.x,localEnd.x)+0.03f,
+                             std::max(localStart.y,localEnd.y)+0.03f,
+                             std::max(localStart.z,localEnd.z)+0.03f};
+            std::vector<std::uint32_t> candidates;
+            queryTriangleBvh(*object.collisionMesh,{lo,hi},candidates);
+            const auto& mesh=*object.collisionMesh;
+            for(std::uint32_t triangle:candidates) {
+                const std::size_t at=static_cast<std::size_t>(triangle)*3U;
+                if(at+2U>=mesh.indices.size())continue;
+                const Vector3 a=meshLocalToWorld(object,mesh.vertices[mesh.indices[at]]);
+                const Vector3 b=meshLocalToWorld(object,mesh.vertices[mesh.indices[at+1U]]);
+                const Vector3 c=meshLocalToWorld(object,mesh.vertices[mesh.indices[at+2U]]);
+                const Vector3 edge1=b-a,edge2=c-a;
+                const Vector3 hvec=Vector3::cross(dir,edge2);
+                const float determinant=Vector3::dot(edge1,hvec);
+                if(std::abs(determinant)<1.0e-8f)continue;
+                const float inverse=1.0f/determinant;
+                const Vector3 fromA=origin-a;
+                const float u=Vector3::dot(fromA,hvec)*inverse;
+                if(u<0.0f||u>1.0f)continue;
+                const Vector3 q=Vector3::cross(fromA,edge1);
+                const float v=Vector3::dot(dir,q)*inverse;
+                if(v<0.0f||u+v>1.0f)continue;
+                const float distance=Vector3::dot(edge2,q)*inverse;
+                if(distance<0.0f||distance>nearest)continue;
+                Vector3 normal=Vector3::cross(edge1,edge2).normalized();
+                if(Vector3::dot(normal,dir)>0.0f)normal=-normal;
+                accept(distance,origin+dir*distance,normal,object.id);
+            }
+        } else if(plane(object)) {
+            Vector3 normal=rotationOf(object).rotate({0.0f,1.0f,0.0f}).normalized();
+            const float denominator=Vector3::dot(dir,normal);
+            if(std::abs(denominator)<1.0e-7f)continue;
+            const float distance=Vector3::dot(object.position-origin,normal)/denominator;
+            if(distance>=0.0f&&distance<=nearest) {
+                if(denominator>0.0f)normal=-normal;
+                accept(distance,origin+dir*distance,normal,object.id);
+            }
+        } else if(object.rigidBody.shape==CollisionShape::Box) {
+            const Quaternion q=rotationOf(object),inverse{-q.x,-q.y,-q.z,q.w};
+            const Vector3 localOrigin=inverse.rotate(origin-object.position);
+            const Vector3 localDirection=inverse.rotate(dir),extent=half(object);
+            const float origins[3]={localOrigin.x,localOrigin.y,localOrigin.z};
+            const float directions[3]={localDirection.x,localDirection.y,localDirection.z};
+            const float extents[3]={extent.x,extent.y,extent.z};
+            float enter=0.0f,leave=nearest;Vector3 localNormal{};
+            bool intersects=true;
+            for(int axisIndex=0;axisIndex<3;++axisIndex) {
+                const float d=directions[axisIndex],o=origins[axisIndex],e=extents[axisIndex];
+                if(std::abs(d)<1.0e-8f) { if(o<-e||o>e){intersects=false;break;} continue; }
+                float first=(-e-o)/d,second=(e-o)/d;
+                float sign=-1.0f;
+                if(first>second){std::swap(first,second);sign=1.0f;}
+                if(first>enter) {
+                    enter=first;localNormal=axisIndex==0?Vector3{sign,0,0}:
+                        (axisIndex==1?Vector3{0,sign,0}:Vector3{0,0,sign});
+                }
+                leave=std::min(leave,second);
+                if(enter>leave){intersects=false;break;}
+            }
+            if(intersects&&leave>=0.0f) {
+                const float distance=enter>=0.0f?enter:leave;
+                Vector3 normal=q.rotate(localNormal).normalized();
+                if(enter<0.0f)normal=q.rotate(-localNormal).normalized();
+                accept(distance,origin+dir*distance,normal,object.id);
+            }
+        }
+    }
+    if(found)hit=best;
+    return found;
+}
+
 void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,float delta,float groundY) noexcept {
     if(scene.objects.empty()||!std::isfinite(delta)||!std::isfinite(groundY)||delta<=0)return;
     velocities.resize(scene.objects.size());const float frame=std::clamp(delta,0.0f,0.13333334f);
@@ -809,42 +915,87 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float hand=std::clamp(input.handbrake,0.0f,1.0f),steer=std::clamp(input.steering,-1.0f,1.0f);
     state.steeringAngle+=(steer*config_.maxSteerRadians-state.steeringAngle)*(1.0f-std::exp(-config_.steeringResponse*dt));
     body->rigidBody.type=RigidBodyType::Dynamic;body->rigidBody.mass=config_.mass;body->vehicleEnabled=true;
-    const Quaternion q=rotationOf(*body);Vector3 total{0,-9.81f*config_.mass,0},torque{};
-    std::array<float,4> compress{};std::array<Vector3,4> arms{},forward{},right{};
-    for(std::size_t i=0;i<4;++i){arms[i]=q.rotate(config_.wheelOffsets[i]);const Vector3 wheel=body->position+arms[i];
-        const float distance=wheel.y-config_.wheelRadius-groundY;
-        compress[i]=std::clamp(config_.suspensionRestLength-distance,0.0f,config_.suspensionTravel);
-        const float rate=(compress[i]-state.suspensionLength[i])/std::max(dt,1e-4f);
-        state.suspensionLength[i]=compress[i];state.suspensionVelocity[i]=rate;
+    const Quaternion q=rotationOf(*body);
+    const Vector3 chassisUp=q.rotate({0,1,0}).normalized();
+    const Vector3 rayDirection=-chassisUp;
+    Vector3 total{0,-9.81f*config_.mass,0},torque{};
+    std::array<float,4> compress{};
+    std::array<Vector3,4> arms{},forward{},right{},contactNormals{};
+    std::array<RaycastHit,4> wheelHits{};
+    std::array<bool,4> grounded{};
+    for(std::size_t i=0;i<4;++i) {
+        arms[i]=q.rotate(config_.wheelOffsets[i]);
+        const Vector3 wheelOrigin=body->position+arms[i]+chassisUp*config_.raycastStartOffset;
+        const float rayLength=config_.raycastStartOffset+config_.wheelRadius+
+                              config_.suspensionRestLength+config_.suspensionTravel;
+        grounded[i]=PhysicsWorld::raycastStatic(scene,wheelOrigin,rayDirection,rayLength,
+                                                wheelHits[i],groundY);
+        float suspensionDistance=config_.suspensionRestLength+config_.suspensionTravel;
+        if(grounded[i])suspensionDistance=wheelHits[i].distance-config_.raycastStartOffset-config_.wheelRadius;
+        compress[i]=grounded[i]?std::clamp(config_.suspensionRestLength-suspensionDistance,
+                                           0.0f,config_.suspensionTravel):0.0f;
+        const float rate=state.suspensionInitialized?
+            (compress[i]-state.suspensionLength[i])/std::max(dt,1.0e-4f):0.0f;
+        state.suspensionLength[i]=compress[i];
+        state.suspensionVelocity[i]=rate;
+        contactNormals[i]=grounded[i]?wheelHits[i].normal:chassisUp;
+        if(!grounded[i])continue;
         const float spring=std::max(0.0f,config_.springStrength*compress[i]+config_.damperStrength*rate);
-        total.y+=spring;torque+=Vector3::cross(arms[i],{0,spring,0});
-        const float steerAngle=i<2?state.steeringAngle:0;
-        forward[i]=q.rotate({-std::sin(steerAngle),0,-std::cos(steerAngle)}).normalized();
-        right[i]=q.rotate({std::cos(steerAngle),0,-std::sin(steerAngle)}).normalized();}
-    for(int axle=0;axle<2;++axle){const std::size_t l=static_cast<std::size_t>(axle*2),r=l+1;
-        const float anti=(compress[l]-compress[r])*config_.antiRollStrength;
-        torque+=Vector3::cross(arms[l],{0,-anti,0});torque+=Vector3::cross(arms[r],{0,anti,0});}
-    for(std::size_t i=0;i<4;++i){const Vector3 pointVelocity=state.linearVelocity+Vector3::cross(state.angularVelocity,arms[i]);
-        const float longitudinal=Vector3::dot(pointVelocity,forward[i]),lateral=Vector3::dot(pointVelocity,right[i]);
-        const bool driven=i>=2;float drive=driven?throttle*config_.engineForce*0.5f:0;
-        if(brake>0||hand>0){const float amount=config_.brakeForce*brake*0.25f+(driven?config_.brakeForce*hand*0.45f:0);
-            drive-=std::clamp(longitudinal*config_.mass*0.9f,-amount,amount);}
-        const float grip=config_.tireFriction*(driven?1.0f-hand*(1.0f-config_.handbrakeGrip):1.0f);
-        const float normal=std::max(0.0f,config_.springStrength*compress[i]+config_.damperStrength*state.suspensionVelocity[i]);
-        const float limit=grip*normal;float side=std::clamp(-lateral*config_.corneringStiffness*config_.mass*0.25f,-limit,limit);
-        drive=std::clamp(drive,-limit,limit);const float combined=std::sqrt(side*side+drive*drive);
+        const Vector3 springForce=contactNormals[i]*spring;
+        total+=springForce;
+        torque+=Vector3::cross(wheelHits[i].point-body->position,springForce);
+        const float steerAngle=i<2?state.steeringAngle:0.0f;
+        Vector3 f=q.rotate({-std::sin(steerAngle),0.0f,-std::cos(steerAngle)});
+        f=(f-contactNormals[i]*Vector3::dot(f,contactNormals[i])).normalized();
+        if(f.lengthSquared()<1.0e-6f)f=q.rotate({0.0f,0.0f,-1.0f}).normalized();
+        forward[i]=f;
+        right[i]=Vector3::cross(forward[i],contactNormals[i]).normalized();
+    }
+    state.suspensionInitialized=true;
+    for(int axle=0;axle<2;++axle) {
+        const std::size_t leftIndex=static_cast<std::size_t>(axle*2),rightIndex=leftIndex+1U;
+        if(!grounded[leftIndex]||!grounded[rightIndex])continue;
+        const float anti=(compress[leftIndex]-compress[rightIndex])*config_.antiRollStrength;
+        const Vector3 leftForce=contactNormals[leftIndex]*(-anti);
+        const Vector3 rightForce=contactNormals[rightIndex]*anti;
+        torque+=Vector3::cross(arms[leftIndex],leftForce)+Vector3::cross(arms[rightIndex],rightForce);
+    }
+    for(std::size_t i=0;i<4;++i) {
+        if(!grounded[i])continue;
+        const Vector3 arm=wheelHits[i].point-body->position;
+        const Vector3 pointVelocity=state.linearVelocity+Vector3::cross(state.angularVelocity,arm);
+        const float longitudinal=Vector3::dot(pointVelocity,forward[i]);
+        const float lateral=Vector3::dot(pointVelocity,right[i]);
+        const bool driven=i>=2U;
+        float drive=driven?throttle*config_.engineForce*0.5f:0.0f;
+        if(brake>0.0f||hand>0.0f) {
+            const float amount=config_.brakeForce*brake*0.25f+
+                               (driven?config_.brakeForce*hand*0.45f:0.0f);
+            drive-=std::clamp(longitudinal*config_.mass*0.9f,-amount,amount);
+        }
+        const float grip=config_.tireFriction*
+            (driven?1.0f-hand*(1.0f-config_.handbrakeGrip):1.0f);
+        const float normal=std::max(0.0f,config_.springStrength*compress[i]+
+                                         config_.damperStrength*state.suspensionVelocity[i]);
+        const float limit=grip*normal;
+        float side=std::clamp(-lateral*config_.corneringStiffness*config_.mass*0.25f,-limit,limit);
+        drive=std::clamp(drive,-limit,limit);
+        const float combined=std::sqrt(side*side+drive*drive);
         if(combined>limit&&combined>eps){side*=limit/combined;drive*=limit/combined;}
-        const Vector3 f=forward[i]*drive+right[i]*side;total+=f;torque+=Vector3::cross(arms[i],f);}
-    state.linearVelocity+=total*(dt/config_.mass);state.angularVelocity+=torque*(dt/(config_.mass*0.72f));
-    state.linearVelocity=state.linearVelocity*std::exp(-0.025f*dt);state.angularVelocity=state.angularVelocity*std::exp(-0.08f*dt);
+        const Vector3 force=forward[i]*drive+right[i]*side;
+        total+=force;
+        torque+=Vector3::cross(arm,force);
+    }
+    state.linearVelocity+=total*(dt/config_.mass);
+    state.angularVelocity+=torque*(dt/(config_.mass*0.72f));
+    state.linearVelocity=state.linearVelocity*std::exp(-0.025f*dt);
+    state.angularVelocity=state.angularVelocity*std::exp(-0.08f*dt);
     const Vector3 previousPosition=body->position;
     body->rigidBody.angularVelocity=state.angularVelocity;
     body->position+=state.linearVelocity*dt;
     continuousCollisionMove(scene,*body,previousPosition,body->position,state.linearVelocity);
     state.angularVelocity=body->rigidBody.angularVelocity;
     body->rotationDegrees+=state.angularVelocity*(dt*rad);
-    const float minY=groundY+config_.wheelRadius+config_.suspensionRestLength-config_.suspensionTravel+0.12f;
-    if(body->position.y<minY){body->position.y=minY;if(state.linearVelocity.y<0)state.linearVelocity.y=0;}
-    body->rigidBody.angularVelocity=state.angularVelocity;return true;
+    return true;
 }
 } // namespace kix

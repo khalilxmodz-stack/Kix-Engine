@@ -16,25 +16,24 @@ public:
     bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
     bool loadModel(const std::string& name,const ImportedModel& model,std::string* error=nullptr);
     void resize(int width,int height);
+    void setRuntimeMode(bool enabled) noexcept { runtimeMode_=enabled; }
+    int runControlAt(float x,float y) const noexcept;
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
-                      bool moveMode,bool running,bool keyMapMode,bool colorPaletteMode,
-                      int selectedKeyMapButton,const std::array<bool,16>& keyMapPressed,
+                      bool moveMode,bool running,bool colorPaletteMode,
                       float joystickX,float joystickY,bool joystickActive,
+                      bool throttlePressed,bool brakePressed,
                       bool draggingPrimitive,int primitiveType,float pointerX,float pointerY);
     int editorActionAt(float x,float y) const noexcept;
-    int keyMapButtonAt(const SceneDocument& scene,float x,float y) const noexcept;
-    int keyMapLetterAt(float x,float y) const noexcept;
-    void moveKeyMapButton(SceneDocument& scene,int index,float screenX,float screenY) const noexcept;
     int pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept;
     int pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept;
     void dragObjectAlongAxis(SceneDocument& scene,int selectedIndex,int axis,
                              float previousX,float previousY,float currentX,float currentY) const noexcept;
     Vector3 screenToGround(const SceneDocument& scene,float x,float y) const noexcept;
-    int leftPanelWidth() const noexcept { return 160; }
+    int leftPanelWidth() const noexcept { return runtimeMode_?0:160; }
     int rightPanelWidth() const noexcept;
     int toolbarHeight() const noexcept { return 50; }
-    int viewportTop() const noexcept { return toolbarHeight(); }
+    int viewportTop() const noexcept { return runtimeMode_?0:toolbarHeight(); }
     void shutdown() noexcept;
 private:
     struct GpuMesh { unsigned int vao{0},vertexBuffer{0},indexBuffer{0}; int indexCount{0}; };
@@ -82,6 +81,7 @@ private:
     int width_{1},height_{1};
     bool shadowsReady_{false};
     bool reflectionReady_{false};
+    bool runtimeMode_{false};
     int reflectionFace_{0};
     Vector3 reflectionProbePosition_{};
     static constexpr int shadowResolution_=1024;

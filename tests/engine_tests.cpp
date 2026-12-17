@@ -136,15 +136,14 @@ scene = {
   name = "Lua Test",
   skybox = false,
   camera = {position={x=0,y=4,z=10},target={x=0,y=0,z=0}},
-  keymap = {{key="KEY_W",x=0.6,y=0.7}},
   objects = {
     {id=41,type="sphere",name="Lua Player",position={x=0,y=2,z=0},
      rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
      color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
-     collision=true,vehicle=true,texture="checker",model="models/car.glb",
+     collision=true,vehicle=true,npc=true,texture="checker",model="models/car.glb",
      body={type="dynamic",shape="sphere",radius=0.55,height=1.2,mass=850,friction=0.8,restitution=0.2,
            linear_damping=0.1,angular_damping=0.2,angular_velocity={x=0.1,y=0,z=0},
-           gravity_scale=1.0,use_gravity=true}},
+           gravity_scale=1.0,use_gravity=true,collider_half_extents={x=0.7,y=0.8,z=0.9}}},
     {id=42,parent=41,type="plane",name="Floor",position={x=0,y=-1,z=0}}
   }
 }
@@ -155,7 +154,7 @@ function update(dt)
     if Joystick.left.active then
         Kix.move_selected(Joystick.left.x*speed*dt,0,-Joystick.left.y*speed*dt)
     end
-    if Input.is_down("KEY_W") then
+    if VehicleControls.brake > 0 then
         Kix.set_selected_texture("stone")
     end
 end
@@ -179,6 +178,8 @@ end
     CHECK(scene.objects[0].textureName=="checker");
     CHECK(scene.objects[0].modelPath=="models/car.glb");
     CHECK(scene.objects[0].vehicleEnabled);
+    CHECK(scene.objects[0].npcEnabled);
+    CHECK(near(scene.objects[0].colliderHalfExtents.x,0.7f));
     CHECK(near(scene.objects[0].rigidBody.mass,850.0f));
     CHECK(near(scene.objects[0].rigidBody.friction,0.8f));
     CHECK(near(scene.objects[0].rigidBody.restitution,0.2f));
@@ -186,11 +187,9 @@ end
     CHECK(near(scene.objects[0].rigidBody.colliderRadius,0.55f));
     CHECK(near(scene.objects[0].rigidBody.angularDamping,0.2f));
     CHECK(lua.loadScript(gameScript,&error));
-    std::array<bool,16> keys{};
-    CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,keys,&error));
+    CHECK(lua.update(0.5f,scene,0,1.0f,0.0f,true,0.0f,0.0f,&error));
     CHECK(near(scene.objects[0].position.x,0.2f));
-    keys[0]=true;
-    CHECK(lua.update(0.1f,scene,0,0.0f,0.0f,false,keys,&error));
+    CHECK(lua.update(0.1f,scene,0,0.0f,0.0f,false,0.0f,1.0f,&error));
     CHECK(scene.objects[0].textureName=="stone");
     const std::string saved=kix::LuaRuntime::serializeScene(scene);
     kix::LuaRuntime restoredLua;
@@ -203,6 +202,8 @@ end
     CHECK(restored.objects[0].textureName=="stone");
     CHECK(restored.objects[0].modelPath=="models/car.glb");
     CHECK(restored.objects[0].vehicleEnabled);
+    CHECK(restored.objects[0].npcEnabled);
+    CHECK(near(restored.objects[0].colliderHalfExtents.z,0.9f));
     CHECK(near(restored.objects[0].rigidBody.mass,850.0f));
     CHECK(near(restored.objects[0].rigidBody.friction,0.8f));
     CHECK(near(restored.objects[0].rigidBody.restitution,0.2f));
@@ -211,6 +212,7 @@ end
     CHECK(near(restored.objects[0].rigidBody.angularDamping,0.2f));
     CHECK(near(restored.objects[0].position.x,0.2f));
     CHECK(!restored.skyboxEnabled);
+    CHECK(saved.find("keymap")==std::string::npos);
     CHECK(!lua.loadScript("function update(\n",&error));
     CHECK(!error.empty());
     kix::LuaRuntime invalidLua;
@@ -409,16 +411,40 @@ void testThreeDimensionalCollisionShapes() {
 
 void testFourWheelVehicleDynamics() {
     kix::SceneDocument scene;kix::SceneObjectSpec chassis;
-    chassis.name="Vehicle";chassis.position={-0.15f,0.0f,0.0f};chassis.collisionEnabled=true;
+    chassis.name="Vehicle";chassis.position={-0.15f,-0.24f,0.0f};chassis.collisionEnabled=true;
     chassis.scale={0.9f,0.35f,1.8f};chassis.rigidBody.type=kix::RigidBodyType::Dynamic;
     CHECK(scene.addObject(chassis));
     kix::VehicleDynamics vehicle;kix::VehicleState state;kix::VehicleInput input;input.throttle=1.0f;
     for(int i=0;i<180;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
+    CHECK(state.suspensionInitialized);
     CHECK(state.linearVelocity.z<0.0f);
     CHECK(scene.objects[0].vehicleEnabled);
     input.throttle=0.0f;input.brake=1.0f;const float before=state.linearVelocity.length();
     for(int i=0;i<60;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
     CHECK(state.linearVelocity.length()<before);
+}
+
+
+void testStaticTriangleRaycast() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec road;
+    road.name="Sloped Road";road.collisionEnabled=true;
+    road.rigidBody.type=kix::RigidBodyType::Static;
+    road.rigidBody.shape=kix::CollisionShape::TriangleMesh;
+    CHECK(scene.addObject(road));
+    kix::Mesh mesh;
+    kix::Vertex a,b,c;
+    a.position={-3.0f,0.0f,-3.0f};
+    b.position={3.0f,1.0f,-3.0f};
+    c.position={0.0f,0.5f,3.0f};
+    mesh.vertices={a,b,c};mesh.indices={0,1,2};
+    scene.objects[0].collisionMesh=kix::PhysicsWorld::buildTriangleMesh(mesh);
+    CHECK(scene.objects[0].collisionMesh!=nullptr);
+    kix::RaycastHit hit;
+    CHECK(kix::PhysicsWorld::raycastStatic(scene,{0.0f,4.0f,0.0f},{0.0f,-1.0f,0.0f},8.0f,hit,-10.0f));
+    CHECK(hit.objectId==scene.objects[0].id);
+    CHECK(near(hit.point.y,0.5f,1.0e-2f));
+    CHECK(hit.normal.y>0.0f);
 }
 
 void testCharacterStepAndSlopeConfiguration() {
@@ -638,7 +664,7 @@ int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
     testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision();
     testModelImporters(); testRigidBodyResponse(); testCharacterController();
-    testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testCharacterStepAndSlopeConfiguration();
+    testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testStaticTriangleRaycast(); testCharacterStepAndSlopeConfiguration();
     testGlbSkinImporterEndToEnd();
     testSkeletalAnimationPose();
     testTriangleCityCollisionAndCcd();

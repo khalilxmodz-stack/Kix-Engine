@@ -103,7 +103,7 @@ void writeVector(std::ostringstream& out,const Vector3& v) {
 LuaRuntime::~LuaRuntime(){reset();}
 void LuaRuntime::reset() noexcept {
     if(state_)lua_close(state_);
-    state_=nullptr;activeScene_=nullptr;selectedIndex_=-1;pressed_.fill(false);keyNames_.fill({});
+    state_=nullptr;activeScene_=nullptr;selectedIndex_=-1;
 }
 LuaRuntime* LuaRuntime::fromLua(lua_State* state) noexcept {
     return static_cast<LuaRuntime*>(lua_touserdata(state,lua_upvalueindex(1)));
@@ -129,9 +129,6 @@ bool LuaRuntime::createState(std::string* error) {
     lua_pushlightuserdata(state_,this);lua_pushcclosure(state_,lLog,1);lua_setfield(state_,-2,"log");
     lua_setglobal(state_,"Kix");
 
-    lua_newtable(state_);
-    lua_pushlightuserdata(state_,this);lua_pushcclosure(state_,lIsKeyDown,1);lua_setfield(state_,-2,"is_down");
-    lua_setglobal(state_,"Input");
     lua_newtable(state_);
     lua_newtable(state_);
     lua_pushnumber(state_,0);lua_setfield(state_,-2,"x");
@@ -224,6 +221,7 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
             object.spin=readBool(state_,-1,"spin",false);
             object.collisionEnabled=readBool(state_,-1,"collision",false);
             object.vehicleEnabled=readBool(state_,-1,"vehicle",false);
+            object.npcEnabled=readBool(state_,-1,"npc",false);
             object.textureName=readString(state_,-1,"texture",{});
             object.modelPath=readString(state_,-1,"model",{});
             if(object.modelPath.size()>1024U) return fail("scene object model path exceeds 1024 bytes");
@@ -247,6 +245,7 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
                    !readNumber(state_,-1,"height",object.rigidBody.colliderHeight) ||
                    !readNumber(state_,-1,"angular_damping",object.rigidBody.angularDamping) ||
                    !readVector(state_,-1,"angular_velocity",object.rigidBody.angularVelocity) ||
+                   !readVector(state_,-1,"collider_half_extents",object.colliderHalfExtents) ||
                    !readNumber(state_,-1,"mass",object.rigidBody.mass) ||
                    !readNumber(state_,-1,"friction",object.rigidBody.friction) ||
                    !readNumber(state_,-1,"restitution",object.rigidBody.restitution) ||
@@ -284,28 +283,6 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
     }
     lua_pop(state_,1);
 
-    lua_getfield(state_,root,"keymap");
-    if(!lua_isnil(state_,-1)&&!lua_istable(state_,-1))
-        return fail("scene.keymap must be an array");
-    if(lua_istable(state_,-1)) {
-        const int map=lua_absindex(state_,-1);
-        const std::size_t count=std::min<std::size_t>(lua_rawlen(state_,map),parsed.keyMap.size());
-        for(std::size_t i=0;i<count;++i) {
-            lua_rawgeti(state_,map,static_cast<lua_Integer>(i+1));
-            if(!lua_istable(state_,-1))
-                return fail("every scene.keymap entry must be a table");
-            parsed.keyMap[i].keyName=readString(state_,-1,"key",parsed.keyMap[i].keyName);
-            if(!readNumber(state_,-1,"x",parsed.keyMap[i].x)||
-               !readNumber(state_,-1,"y",parsed.keyMap[i].y))
-                return fail("scene.keymap coordinates must be finite numbers");
-            parsed.keyMap[i].x=std::clamp(parsed.keyMap[i].x,0.0f,1.0f);
-            parsed.keyMap[i].y=std::clamp(parsed.keyMap[i].y,0.0f,1.0f);
-            lua_pop(state_,1);
-        }
-    }
-    lua_pop(state_,1);
-    lua_pop(state_,1);
-
     if(parsed.objects.empty()) return fail("scene.lua must contain at least one object");
     if(!parsed.hasValidHierarchy()) return fail("scene.lua contains an invalid object parent hierarchy");
     output=std::move(parsed);
@@ -326,15 +303,10 @@ bool LuaRuntime::loadScript(const std::string& source,std::string* error) {
     if(error) error->clear();
     return true;
 }
-bool LuaRuntime::isKeyDown(const std::string& key) const noexcept {
-    for(std::size_t i=0;i<keyNames_.size();++i)if(keyNames_[i]==key&&pressed_[i])return true;
-    return false;
-}
 bool LuaRuntime::update(float dt,SceneDocument& scene,int selectedIndex,float joyX,float joyY,
-                        bool joyActive,const std::array<bool,16>& pressed,std::string* error) {
+                         bool joyActive,float throttle,float brake,std::string* error) {
     if(!createState(error))return false;
-    activeScene_=&scene;selectedIndex_=selectedIndex;pressed_=pressed;
-    for(std::size_t i=0;i<keyNames_.size();++i)keyNames_[i]=scene.keyMap[i].keyName;
+    activeScene_=&scene;selectedIndex_=selectedIndex;
     lua_newtable(state_);lua_newtable(state_);
     lua_pushnumber(state_,std::clamp(joyX,-1.0f,1.0f));lua_setfield(state_,-2,"x");
     lua_pushnumber(state_,std::clamp(joyY,-1.0f,1.0f));lua_setfield(state_,-2,"y");
@@ -342,19 +314,19 @@ bool LuaRuntime::update(float dt,SceneDocument& scene,int selectedIndex,float jo
     lua_pushnumber(state_,std::clamp(std::sqrt(joyX*joyX+joyY*joyY),0.0f,1.0f));lua_setfield(state_,-2,"magnitude");
     lua_setfield(state_,-2,"left");lua_setglobal(state_,"Joystick");
     lua_newtable(state_);
-    for(std::size_t i=0;i<keyNames_.size();++i)if(!keyNames_[i].empty()){
-        lua_pushboolean(state_,pressed_[i]);lua_setfield(state_,-2,keyNames_[i].c_str());
-    }
-    lua_setglobal(state_,"Keys");
+    lua_pushnumber(state_,std::clamp(throttle,0.0f,1.0f));lua_setfield(state_,-2,"throttle");
+    lua_pushnumber(state_,std::clamp(brake,0.0f,1.0f));lua_setfield(state_,-2,"brake");
+    lua_pushnumber(state_,std::clamp(joyX,-1.0f,1.0f));lua_setfield(state_,-2,"steering");
+    lua_pushnumber(state_,0.0);lua_setfield(state_,-2,"handbrake");
+    lua_setglobal(state_,"VehicleControls");
     lua_getglobal(state_,"update");
-    if(!lua_isfunction(state_,-1)){lua_pop(state_,1);activeScene_=nullptr;if(error) error->clear();
-    return true;}
+    if(!lua_isfunction(state_,-1)){lua_pop(state_,1);activeScene_=nullptr;if(error)error->clear();return true;}
     lua_pushnumber(state_,std::clamp(dt,0.0f,0.1f));
     lua_sethook(state_,instructionLimit,LUA_MASKCOUNT,100000);
     const int status=lua_pcall(state_,1,0,0);
     lua_sethook(state_,nullptr,0,0);activeScene_=nullptr;
     if(status!=LUA_OK){setError(error,state_,"Lua update() failed");lua_pop(state_,1);return false;}
-    if(error) error->clear();
+    if(error)error->clear();
     return true;
 }
 void LuaRuntime::instructionLimit(lua_State* state,lua_Debug*){luaL_error(state,"Lua instruction budget exceeded");}
@@ -388,18 +360,12 @@ int LuaRuntime::lSetSelectedTexture(lua_State* L){
     self->activeScene_->objects[static_cast<std::size_t>(self->selectedIndex_)].textureName=name?std::string(name).substr(0,64):std::string{};
     return 0;
 }
-int LuaRuntime::lIsKeyDown(lua_State* L){
-    LuaRuntime* self=fromLua(L);const char* name=luaL_checkstring(L,1);
-    lua_pushboolean(L,self&&name&&self->isKeyDown(name));return 1;
-}
 int LuaRuntime::lLog(lua_State* L){const char* msg=lua_tostring(L,1);if(msg)std::clog<<"[Kix Lua] "<<msg<<'\n';return 0;}
 std::string LuaRuntime::serializeScene(const SceneDocument& scene){
     std::ostringstream out;out<<std::fixed<<std::setprecision(4);
     out<<"-- Kix Engine Lua scene.\nscene = {\n  name = "<<quote(scene.name)<<",\n";
     out<<"  skybox = "<<(scene.skyboxEnabled?"true":"false")<<",\n  camera = {position = ";
-    writeVector(out,scene.camera.position());out<<", target = ";writeVector(out,scene.camera.target());out<<"},\n  keymap = {\n";
-    for(const auto& key:scene.keyMap)out<<"    {key="<<quote(key.keyName)<<", x="<<key.x<<", y="<<key.y<<"},\n";
-    out<<"  },\n  objects = {\n";
+    writeVector(out,scene.camera.position());out<<", target = ";writeVector(out,scene.camera.target());out<<"},\n  objects = {\n";
     for(const auto& o:scene.objects){
         out<<"    {id="<<o.id<<", parent="<<o.parentId<<", type="<<quote(typeName(o.type))<<", name="<<quote(o.name)<<", position=";writeVector(out,o.position);
         out<<", rotation=";writeVector(out,o.rotationDegrees);out<<", scale=";writeVector(out,o.scale);
@@ -407,7 +373,7 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
         out<<", roughness="<<o.material.roughness<<", metallic="<<o.material.metallic<<", velocity=";writeVector(out,o.movePerSecond);
         out<<", rotation_speed=";writeVector(out,o.rotatePerSecondDegrees);
         out<<", spin="<<(o.spin?"true":"false")<<", collision="<<(o.collisionEnabled?"true":"false")
-           <<", vehicle="<<(o.vehicleEnabled?"true":"false")
+           <<", vehicle="<<(o.vehicleEnabled?"true":"false")<<", npc="<<(o.npcEnabled?"true":"false")
            <<", texture="<<quote(o.textureName)<<", model="<<quote(o.modelPath)
            <<", body={type="<<quote(bodyTypeName(o.rigidBody.type))
            <<", mass="<<o.rigidBody.mass<<", friction="<<o.rigidBody.friction
@@ -419,7 +385,8 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
                  (o.rigidBody.shape==CollisionShape::TriangleMesh?"triangle_mesh":"box"))))
            <<", radius="<<o.rigidBody.colliderRadius<<", height="<<o.rigidBody.colliderHeight
            <<", angular_damping="<<o.rigidBody.angularDamping<<", angular_velocity=";writeVector(out,o.rigidBody.angularVelocity);
-        out<<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")
+        out<<", collider_half_extents=";writeVector(out,o.colliderHalfExtents);
+         out<<", use_gravity="<<(o.rigidBody.useGravity?"true":"false")
            <<", continuous_collision="<<(o.rigidBody.continuousCollision?"true":"false")
            <<", ccd_threshold="<<o.rigidBody.ccdMotionThreshold<<"}},\n";
     }

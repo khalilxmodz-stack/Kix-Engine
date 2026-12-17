@@ -25,10 +25,9 @@ bool LegacySceneImporter::import07Scene(const std::string& source,SceneDocument&
             Vector3 v;if(!readVector(row,v))goto invalid;parsed.camera.setPosition(v);
         }else if(command=="camera_target"){
             Vector3 v;if(!readVector(row,v))goto invalid;parsed.camera.setTarget(v);
-        }else if(command=="keymap"){
+        }else if(command=="keymap"){ /* legacy key mappings ignored */
             int slot=-1;std::string key;float x=0,y=0;
             if(!(row>>slot>>key>>x>>y)||slot<0||slot>=16||!std::isfinite(x)||!std::isfinite(y))goto invalid;
-            parsed.keyMap[static_cast<std::size_t>(slot)]={key,std::clamp(x,0.0f,1.0f),std::clamp(y,0.0f,1.0f)};
         }else if(command=="cube"||command=="sphere"||command=="plane"||command=="cylinder"){
             if(inObject) goto invalid;
             object=SceneObjectSpec{};

@@ -20,7 +20,7 @@ The character controller uses a capsule-shaped collision approximation, substepp
 
 ## Vehicle dynamics
 
-VehicleDynamics models four wheels, suspension compression, spring/damper force, anti-roll load transfer, front steering, rear drive force, friction-limited lateral force, throttle, brake and handbrake. Chassis motion now enters the same conservative swept-collision stage as other dynamic bodies; wheel-ground sampling still uses the configured ground height, so arbitrary terrain suspension raycasts remain future work.
+VehicleDynamics models four wheels with independent raycasts against static planes, boxes and BVH-accelerated triangle meshes. Each wheel samples its contact point/normal and applies suspension spring/damper force, anti-roll load transfer, front steering, rear drive, friction-limited lateral tire force, throttle and brake. The chassis enters the same conservative swept-collision stage as other dynamic bodies. A ground-height plane is retained only as a fallback when no mesh/box surface is hit.
 
 ## Data in Lua
 
@@ -46,8 +46,12 @@ body = {
 
 ## Android runtime wiring
 
-A scene object with vehicle = true is driven by the native VehicleDynamics step while the application RUN simulation is active. The engine does not also integrate that chassis as an ordinary free rigid body; the general physics world still includes it in collision broadphase/contact response. The single-game runtime forwards the virtual joystick and mapped keyboard values to throttle, steering, brake and handbrake.
+A scene object with vehicle = true is driven by the native VehicleDynamics step while the application RUN simulation is active. The engine does not also integrate that chassis as an ordinary free rigid body; the general physics world still includes it in collision broadphase/contact response. The Android runtime forwards the left steering stick and the separate right-side GAS/BRAKE touch buttons. There is no key-map editor or key-mapping gameplay layer.
 
+
+## Pedestrian collision response
+
+The bundled pedestrian uses a dynamic capsule collider with continuous collision detection and angular impulses from off-centre car contacts. A strong impact starts a short knockdown interval; afterwards a damped upright torque gradually recovers the whole character. This is a whole-body fall/recovery system. It is not a full articulated ragdoll with independent joint constraints or a dedicated hit-reaction animation clip.
 
 ## Dynamic reflection probe
 

@@ -23,7 +23,7 @@ Kix Engine is being developed for one Android open-world action/driving game. It
 
 The custom solver is an in-development real-time game simulation, not a validated engineering or crash-analysis solver. Static concave triangle meshes use BVH-accelerated narrow phase. CCD uses conservative swept bounding spheres for boxes/capsules and exact analytic sweeps for spheres, so it can be conservative around small gaps. Full contact manifolds, exact swept OBB/capsule casts, robust stacked-body stability, tire relaxation, wheel spin inertia, deformable chassis, soft bodies and fluid simulation remain future work.
 
-The current vehicle model uses wheel contact against the configured ground height. Terrain raycasts and wheel-to-world collision queries are the next step before treating the vehicle model as complete.
+Vehicle suspension now casts a separate ray from each wheel against static scene geometry, including BVH-accelerated triangle meshes. Spring/damper forces and tire friction are computed from each wheel's hit point and surface normal. The flat ground height remains a fallback for simple test scenes.
 
 ## Rendering notes
 
@@ -31,7 +31,7 @@ Current reflections use a generated studio cubemap for image-based lighting plus
 
 ## Animation notes
 
-OBJ/glTF static triangle geometry is supported. glTF skinning, skeletal animation clips and animation blending are not yet implemented.
+OBJ/glTF static geometry and glTF skinning/animation clips are supported. The city, BMW and NPC models supplied in `kixEngine.zip` are unpacked into the Android APK at build time, and their referenced textures, buffers and original license files are copied beside the models at first launch.
 
 ## Model and scene data
 
@@ -70,9 +70,9 @@ CI success is necessary but does not replace physical-device testing across the 
 
 ## Android vehicle test runtime
 
-The starter Android scene is now a vehicle-physics test scene. Mark one scene object with vehicle = true; the native runtime routes the left virtual stick and keyboard input into VehicleDynamics. The default controls are forward/reverse on the stick Y axis, steering on X, WASD as digital overrides, Space for handbrake and J for brake. The vehicle dynamics owns the chassis integration while PhysicsWorld resolves contacts with static barriers and other rigid bodies.
+The default Android scene loads the bundled city, BMW M3 Touring and pedestrian NPC. Press RUN to enter the driving view with a left steering stick and separate GAS/BRAKE touch buttons on the right. The controls support simultaneous multi-touch and use hold-to-accelerate/brake; releasing a button immediately releases its input. The vehicle dynamics owns chassis integration while PhysicsWorld resolves contacts with city surfaces and other rigid bodies.
 
-The included starter chassis is a primitive placeholder, not an imported production car mesh. The four-wheel force model currently samples the configured ground height; it is not yet performing wheel raycasts against arbitrary city geometry.
+The NPC uses a dynamic capsule collider and continuous collision detection. Impacts impart angular/linear motion; after the impact hold interval, a damped upright recovery torque is applied. This is a whole-character physics knockdown, not an articulated per-joint ragdoll solver.
 
 
 ## Dynamic vehicle reflections

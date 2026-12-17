@@ -1,5 +1,5 @@
--- Driving is controlled by the native four-wheel vehicle simulation.
--- Use the on-screen left stick or W/A/S/D to steer and accelerate.
--- Lua remains available for missions, AI and gameplay scripting.
+-- Native vehicle controls: left touch stick for steering,
+-- and on-screen GAS/BRAKE buttons on the right side.
+-- Missions, traffic behavior and gameplay rules can be scripted here.
 function update(dt)
 end

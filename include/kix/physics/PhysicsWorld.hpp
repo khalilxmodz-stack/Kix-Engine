@@ -4,10 +4,18 @@
 #include <vector>
 #include <memory>
 namespace kix {
+struct RaycastHit {
+    Vector3 point{},normal{0.0f,1.0f,0.0f};
+    float distance{0.0f};
+    SceneObjectId objectId{invalidSceneObjectId};
+};
 class PhysicsWorld {
 public:
     // Build a static concave mesh collider and its acceleration BVH.
     static std::shared_ptr<const CollisionMeshData> buildTriangleMesh(const Mesh& mesh);
+    // Raycast only against static scene geometry and the optional fallback ground plane.
+    static bool raycastStatic(const SceneDocument& scene,const Vector3& origin,const Vector3& direction,
+                              float maxDistance,RaycastHit& hit,float groundY=-1.0f) noexcept;
     // 3D rigid bodies: oriented boxes, spheres, capsules, planes and static triangle meshes.
     static void step(SceneDocument& scene,std::vector<Vector3>& velocities,
                      float deltaSeconds,float groundY=-1.0f) noexcept;
@@ -35,15 +43,18 @@ struct VehicleConfig {
     float springStrength{32000},damperStrength{4200},antiRollStrength{8500};
     float tireFriction{1.15f},corneringStiffness{5.8f},engineForce{6800},brakeForce{10500};
     float handbrakeGrip{0.32f},maxSteerRadians{0.58f},steeringResponse{6.0f};
+    float raycastStartOffset{0.08f};
+    // First axle is the front (-Z); rear axle is driven (+Z).
     std::array<Vector3,4> wheelOffsets{{
-        {-0.78f,-0.18f,1.18f},{0.78f,-0.18f,1.18f},
-        {-0.78f,-0.18f,-1.18f},{0.78f,-0.18f,-1.18f}}};
+        {-0.78f,-0.18f,-1.18f},{0.78f,-0.18f,-1.18f},
+        {-0.78f,-0.18f,1.18f},{0.78f,-0.18f,1.18f}}};
 };
 struct VehicleInput { float throttle{0},brake{0},steering{0},handbrake{0}; };
 struct VehicleState {
     Vector3 linearVelocity{},angularVelocity{};
     std::array<float,4> suspensionLength{{0,0,0,0}},suspensionVelocity{{0,0,0,0}};
     float steeringAngle{0};
+    bool suspensionInitialized{false};
 };
 class VehicleDynamics {
 public:

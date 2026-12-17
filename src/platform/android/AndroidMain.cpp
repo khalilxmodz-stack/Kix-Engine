@@ -13,11 +13,14 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <cstdio>
+#include <cstdint>
+#include <filesystem>
 #include <cmath>
 #include <algorithm>
 #include <array>
 #include <unordered_map>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -25,6 +28,7 @@
 #include <kix/render/GLES3Renderer.hpp>
 #include <kix/assets/ModelImporter.hpp>
 #include <kix/physics/PhysicsWorld.hpp>
+#include <kix/math/Quaternion.hpp>
 #include <kix/script/LuaRuntime.hpp>
 #include <kix/core/LegacySceneImporter.hpp>
 
@@ -47,18 +51,16 @@ struct AppState {
     bool firstFrameLogged{false};
     bool moveMode{false};
     bool running{false};
-    bool keyMapMode{false};
     bool colorPaletteMode{false};
-    int selectedKeyMapButton{0};
-    int draggingKeyMapButton{-1};
-    int pendingKeyMapLetter{-1};
-    int activeVirtualButton{-1};
-    std::array<bool,16> virtualButtonDown{};
-    std::array<bool,16> hardwareButtonDown{};
     bool luaScriptFailed{false};
     bool joystickActive{false};
     int joystickPointerId{-1};
+    int throttlePointerId{-1};
+    int brakePointerId{-1};
+    bool throttlePressed{false};
+    bool brakePressed{false};
     float joystickX{0.0f},joystickY{0.0f};
+    std::vector<float> npcImpactHold;
     int draggingAxis{-1};
     float lastFrameTime{0.0f};
     std::vector<kix::Vector3> velocities;
@@ -119,7 +121,7 @@ bool saveScene(const AppState& state) {
     return true;
 }
 void updateJoystick(AppState& state,float x,float y,int screenHeight) {
-    const float centerX=static_cast<float>(state.renderer.leftPanelWidth())+78.0f;
+    const float centerX=78.0f;
     const float centerY=static_cast<float>(screenHeight)-105.0f;
     float dx=(x-centerX)/45.0f;
     float dy=(centerY-y)/45.0f;
@@ -128,6 +130,134 @@ void updateJoystick(AppState& state,float x,float y,int screenHeight) {
     state.joystickX=std::clamp(dx,-1.0f,1.0f);
     state.joystickY=std::clamp(dy,-1.0f,1.0f);
 }
+
+bool copyBundledAssetTree(AAssetManager* manager,const std::string& assetDirectory,
+                          const std::string& destination,std::size_t& copiedFiles) {
+    if(!manager)return false;
+    std::error_code filesystemError;
+    std::filesystem::create_directories(destination,filesystemError);
+    if(filesystemError)return false;
+    AAssetDir* directory=AAssetManager_openDir(manager,assetDirectory.c_str());
+    if(!directory)return false;
+    bool success=true;
+    while(const char* entryName=AAssetDir_getNextFileName(directory)) {
+        const std::string name(entryName);
+        const std::string assetPath=assetDirectory+"/"+name;
+        const std::filesystem::path outputPath=std::filesystem::path(destination)/name;
+        AAsset* asset=AAssetManager_open(manager,assetPath.c_str(),AASSET_MODE_STREAMING);
+        if(asset) {
+            const off64_t length=AAsset_getLength64(asset);
+            bool needsCopy=true;
+            filesystemError.clear();
+            if(std::filesystem::exists(outputPath,filesystemError)&&!filesystemError) {
+                const auto existing=std::filesystem::file_size(outputPath,filesystemError);
+                needsCopy=filesystemError||existing!=static_cast<std::uintmax_t>(length);
+            }
+            if(needsCopy) {
+                filesystemError.clear();
+                std::filesystem::create_directories(outputPath.parent_path(),filesystemError);
+                std::ofstream output(outputPath,std::ios::binary|std::ios::trunc);
+                if(filesystemError||!output||length<0)success=false;
+                else {
+                    std::array<char,64U*1024U> buffer{};
+                    off64_t remaining=length;
+                    while(remaining>0) {
+                        const std::size_t requested=static_cast<std::size_t>(
+                            std::min<off64_t>(remaining,static_cast<off64_t>(buffer.size())));
+                        const int bytes=AAsset_read(asset,buffer.data(),requested);
+                        if(bytes<=0){success=false;break;}
+                        output.write(buffer.data(),bytes);
+                        if(!output.good()){success=false;break;}
+                        remaining-=bytes;
+                    }
+                    output.flush();
+                    if(!output.good())success=false;
+                    else ++copiedFiles;
+                }
+            }
+            AAsset_close(asset);
+        } else {
+            if(!copyBundledAssetTree(manager,assetPath,outputPath.string(),copiedFiles))
+                success=false;
+        }
+    }
+    AAssetDir_close(directory);
+    return success;
+}
+
+bool copyBundledAssetFile(AAssetManager* manager,const std::string& assetPath,
+                          const std::string& outputPath,std::size_t& copiedFiles) {
+    AAsset* asset=AAssetManager_open(manager,assetPath.c_str(),AASSET_MODE_STREAMING);
+    if(!asset)return false;
+    const off64_t length=AAsset_getLength64(asset);
+    std::error_code ec;
+    std::filesystem::path destination(outputPath);
+    std::filesystem::create_directories(destination.parent_path(),ec);
+    if(ec||length<0){AAsset_close(asset);return false;}
+    bool needsCopy=true;
+    if(std::filesystem::exists(destination,ec)&&!ec) {
+        const auto existing=std::filesystem::file_size(destination,ec);
+        needsCopy=ec||existing!=static_cast<std::uintmax_t>(length);
+    }
+    if(!needsCopy){AAsset_close(asset);return true;}
+    const std::string temporary=outputPath+".tmp";
+    std::ofstream output(temporary,std::ios::binary|std::ios::trunc);
+    if(!output){AAsset_close(asset);return false;}
+    std::array<char,64U*1024U> buffer{};
+    off64_t remaining=length;
+    bool ok=true;
+    while(remaining>0) {
+        const std::size_t requested=static_cast<std::size_t>(
+            std::min<off64_t>(remaining,static_cast<off64_t>(buffer.size())));
+        const int bytes=AAsset_read(asset,buffer.data(),requested);
+        if(bytes<=0){ok=false;break;}
+        output.write(buffer.data(),bytes);
+        if(!output.good()){ok=false;break;}
+        remaining-=bytes;
+    }
+    output.flush();
+    if(!output.good())ok=false;
+    output.close();
+    AAsset_close(asset);
+    if(!ok){std::remove(temporary.c_str());return false;}
+    std::filesystem::rename(temporary,destination,ec);
+    if(ec){std::filesystem::remove(temporary);return false;}
+    ++copiedFiles;
+    return true;
+}
+
+void installBundledModels(android_app* app) {
+    if(!app||!app->activity||!app->activity->assetManager)return;
+    const char* external=app->activity->externalDataPath;
+    const char* internal=app->activity->internalDataPath;
+    const std::string root=external&&*external?external:(internal?internal:"");
+    if(root.empty())return;
+    std::size_t copied=0;
+    const std::string manifest=readAsset(app->activity->assetManager,"kixEngine/.asset_manifest.txt");
+    bool ok=!manifest.empty();
+    if(ok) {
+        std::istringstream entries(manifest);
+        std::string relativePath;
+        while(std::getline(entries,relativePath)) {
+            if(relativePath.empty())continue;
+            const std::filesystem::path relative(relativePath);
+            if(relative.is_absolute()||relativePath.find("..")!=std::string::npos) {
+                ok=false;continue;
+            }
+            const std::string assetPath="kixEngine/"+relative.generic_string();
+            const std::string outputPath=root+"/models/kixEngine/"+relative.generic_string();
+            if(!copyBundledAssetFile(app->activity->assetManager,assetPath,outputPath,copied))
+                ok=false;
+        }
+    } else {
+        // Compatibility fallback for debug runs before the asset manifest is generated.
+        ok=copyBundledAssetTree(app->activity->assetManager,"kixEngine",
+                                root+"/models/kixEngine",copied);
+    }
+    KIX_LOGI("KIX_BUNDLED_MODELS: copied=%zu status=%s manifest=%s",
+             copied,ok?"ready":"incomplete",manifest.empty()?"missing":"ok");
+}
+
 void loadTextureAssets(android_app* app,AppState& state) {
     const std::array<std::pair<const char*,const char*>,2> samples={{
         {"checker","textures/checker.ppm"},{"stone","textures/stone.ppm"}
@@ -142,6 +272,26 @@ void loadTextureAssets(android_app* app,AppState& state) {
         if(!state.renderer.loadTexturePPM(item.first,source,&error))
             KIX_LOGE("Texture load failed (%s): %s",item.first,error.c_str());
     }
+}
+
+
+std::vector<kix::Matrix4> buildImportedNodeWorld(const kix::ImportedModel& model) {
+    std::vector<kix::Matrix4> world(model.nodes.size(),kix::Matrix4::identity());
+    std::vector<unsigned char> state(model.nodes.size(),0);
+    std::function<void(std::size_t)> visit=[&](std::size_t index) {
+        if(index>=model.nodes.size()||state[index]==2)return;
+        if(state[index]==1)return;
+        state[index]=1;
+        const auto& node=model.nodes[index];
+        if(node.parentIndex>=0&&static_cast<std::size_t>(node.parentIndex)<model.nodes.size()) {
+            const std::size_t parent=static_cast<std::size_t>(node.parentIndex);
+            visit(parent);
+            world[index]=world[parent]*node.matrix;
+        } else world[index]=node.matrix;
+        state[index]=2;
+    };
+    for(std::size_t i=0;i<model.nodes.size();++i)visit(i);
+    return world;
 }
 
 void loadSceneModels(android_app* app,AppState& state) {
@@ -169,6 +319,7 @@ void loadSceneModels(android_app* app,AppState& state) {
         if(object.collisionEnabled&&object.rigidBody.type==kix::RigidBodyType::Static&&
            object.rigidBody.shape==kix::CollisionShape::TriangleMesh) {
             kix::Mesh combined;
+            const std::vector<kix::Matrix4> nodeWorld=buildImportedNodeWorld(model);
             for(const auto& primitive:model.primitives) {
                 if(primitive.skinIndex>=0) continue;
                 if(combined.vertices.size()+primitive.mesh.vertices.size()>1000000U) {
@@ -176,7 +327,14 @@ void loadSceneModels(android_app* app,AppState& state) {
                     combined.vertices.clear();combined.indices.clear();break;
                 }
                 const std::uint32_t base=static_cast<std::uint32_t>(combined.vertices.size());
-                combined.vertices.insert(combined.vertices.end(),primitive.mesh.vertices.begin(),primitive.mesh.vertices.end());
+                const kix::Matrix4 nodeTransform=primitive.nodeIndex>=0&&
+                    static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()?
+                    nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:kix::Matrix4::identity();
+                for(const auto& sourceVertex:primitive.mesh.vertices) {
+                    kix::Vertex vertex=sourceVertex;
+                    vertex.position=nodeTransform.transformPoint(sourceVertex.position);
+                    combined.vertices.push_back(vertex);
+                }
                 for(std::uint32_t index:primitive.mesh.indices) combined.indices.push_back(base+index);
             }
             if(combined.valid()) {
@@ -208,17 +366,6 @@ kix::SceneObjectSpec* selectedObject(AppState& state) {
 void selectObject(AppState& state,int index) {
     if(index>=0&&index<static_cast<int>(state.scene.objects.size()))
         state.selectedIndex=index;
-}
-std::string keyNameForAndroidCode(int keyCode) {
-    if(keyCode>=AKEYCODE_A&&keyCode<=AKEYCODE_Z)
-        return std::string("KEY_")+static_cast<char>('A'+(keyCode-AKEYCODE_A));
-    if(keyCode==AKEYCODE_SPACE) return "KEY_SPACE";
-    if(keyCode==AKEYCODE_ENTER) return "KEY_ENTER";
-    if(keyCode==AKEYCODE_DPAD_UP) return "KEY_UP";
-    if(keyCode==AKEYCODE_DPAD_DOWN) return "KEY_DOWN";
-    if(keyCode==AKEYCODE_DPAD_LEFT) return "KEY_LEFT";
-    if(keyCode==AKEYCODE_DPAD_RIGHT) return "KEY_RIGHT";
-    return {};
 }
 char keyToAscii(int keyCode,int metaState) {
     const bool shift=(metaState&AMETA_SHIFT_ON)!=0;
@@ -339,21 +486,16 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
     }
     if(action==3) {
         state.running=!state.running;
-        if(state.running) {
-            state.keyMapMode=false;
-            state.moveMode=false;
-        }
+        state.renderer.setRuntimeMode(state.running);
+        if(state.running)state.moveMode=false;
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
+        state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
+        state.joystickPointerId=-1;state.throttlePointerId=-1;state.brakePointerId=-1;
+        state.joystickActive=false;state.throttlePressed=false;state.brakePressed=false;
+        state.joystickX=state.joystickY=0.0f;
         state.vehicleState=kix::VehicleState{};
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
-        return;
-    }
-    if(action==4) {
-        state.keyMapMode=!state.keyMapMode;
-        state.colorPaletteMode=false;
-        if(state.keyMapMode&&state.selectedKeyMapButton<0) state.selectedKeyMapButton=0;
-        saveScene(state);
         return;
     }
     if(action==160) {
@@ -397,107 +539,80 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
 }
 int32_t onInput(android_app* app,AInputEvent* event) {
     auto* state=static_cast<AppState*>(app->userData);
-    if(!state||!event) return 0;
+    if(!state||!event)return 0;
     if(AInputEvent_getType(event)==AINPUT_EVENT_TYPE_KEY) {
-        const int keyCode=AKeyEvent_getKeyCode(event);
+        if(!state->nameEditing)return 0;
         const int keyAction=AKeyEvent_getAction(event);
-        if(!state->nameEditing) {
-            const std::string keyName=keyNameForAndroidCode(keyCode);
-            if(!keyName.empty()&&(keyAction==AKEY_EVENT_ACTION_DOWN||keyAction==AKEY_EVENT_ACTION_UP)) {
-                const bool pressed=keyAction==AKEY_EVENT_ACTION_DOWN;
-                bool mapped=false;
-                for(std::size_t i=0;i<state->scene.keyMap.size();++i) {
-                    if(state->scene.keyMap[i].keyName==keyName) {
-                        state->hardwareButtonDown[i]=pressed;
-                        mapped=true;
-                    }
-                }
-                if(mapped) return 1;
-            }
-            return 0;
-        }
-        if(keyAction!=AKEY_EVENT_ACTION_UP) return 0;
+        if(keyAction!=AKEY_EVENT_ACTION_UP)return 0;
         auto* object=selectedObject(*state);
-        if(!object) { state->nameEditing=false; return 0; }
+        if(!object){state->nameEditing=false;return 0;}
         const int key=AKeyEvent_getKeyCode(event);
         if(key==AKEYCODE_ENTER||key==AKEYCODE_NUMPAD_ENTER) {
             state->nameEditing=false;
             ANativeActivity_hideSoftInput(app->activity,ANATIVEACTIVITY_HIDE_SOFT_INPUT_NOT_ALWAYS);
-            saveScene(*state);
-            return 1;
+            saveScene(*state);return 1;
         }
         if(key==AKEYCODE_DEL||key==AKEYCODE_FORWARD_DEL) {
-            if(!object->name.empty()) object->name.pop_back();
+            if(!object->name.empty())object->name.pop_back();
             return 1;
         }
         const char character=keyToAscii(key,AKeyEvent_getMetaState(event));
-        if(character!='\0'&&object->name.size()<28U)
-            object->name.push_back(character);
+        if(character!='\\0'&&object->name.size()<28U)object->name.push_back(character);
         return 1;
     }
-    if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady) return 0;
+    if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION||!state->rendererReady)return 0;
     const int action=AMotionEvent_getAction(event)&AMOTION_EVENT_ACTION_MASK;
-    const float x=AMotionEvent_getX(event,0);
-    const float y=AMotionEvent_getY(event,0);
     const std::size_t pointerCount=AMotionEvent_getPointerCount(event);
+    const int pointerIndex=(AMotionEvent_getAction(event)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    const float x=AMotionEvent_getX(event,0),y=AMotionEvent_getY(event,0);
+    const int screenWidth=ANativeWindow_getWidth(app->window);
+    const int screenHeight=ANativeWindow_getHeight(app->window);
     const float viewLeft=static_cast<float>(state->renderer.leftPanelWidth());
-    const float viewRight=static_cast<float>(ANativeWindow_getWidth(app->window)-state->renderer.rightPanelWidth());
-
+    const float viewRight=static_cast<float>(screenWidth-state->renderer.rightPanelWidth());
+    const auto releaseRunPointer=[&](int id) {
+        if(id==state->throttlePointerId){state->throttlePointerId=-1;state->throttlePressed=false;}
+        if(id==state->brakePointerId){state->brakePointerId=-1;state->brakePressed=false;}
+        if(id==state->joystickPointerId) {
+            state->joystickPointerId=-1;state->joystickActive=false;
+            state->joystickX=state->joystickY=0.0f;
+        }
+    };
+    const auto claimRunPointer=[&](int index)->bool {
+        if(index<0||static_cast<std::size_t>(index)>=pointerCount)return false;
+        const float px=AMotionEvent_getX(event,index),py=AMotionEvent_getY(event,index);
+        const int id=AMotionEvent_getPointerId(event,index);
+        const int control=state->renderer.runControlAt(px,py);
+        if(control==0&&state->brakePointerId<0) {
+            state->brakePointerId=id;state->brakePressed=true;return true;
+        }
+        if(control==1&&state->throttlePointerId<0) {
+            state->throttlePointerId=id;state->throttlePressed=true;return true;
+        }
+        const float dx=px-78.0f,dy=py-(static_cast<float>(screenHeight)-105.0f);
+        if(dx*dx+dy*dy<=82.0f*82.0f&&state->joystickPointerId<0) {
+            state->joystickPointerId=id;state->joystickActive=true;
+            updateJoystick(*state,px,py,screenHeight);return true;
+        }
+        return false;
+    };
     if(action==AMOTION_EVENT_ACTION_DOWN) {
         state->touchActive=true;
-        state->draggingAxis=-1;
         state->lastX=state->downX=state->pointerX=x;
         state->lastY=state->downY=state->pointerY=y;
+        state->draggingAxis=-1;state->pressedAction=-1;
+        if(state->running) {
+            if(claimRunPointer(0)){state->touchActive=false;return 1;}
+            state->pressedAction=state->renderer.editorActionAt(x,y);
+            state->pinchDistance=0.0f;
+            return 1;
+        }
         state->pressedAction=state->renderer.editorActionAt(x,y);
-        state->draggingKeyMapButton=-1;
-        state->pendingKeyMapLetter=-1;
-        state->activeVirtualButton=-1;
-        if(state->keyMapMode) {
-            const int letter=state->renderer.keyMapLetterAt(x,y);
-            if(letter>=0&&state->selectedKeyMapButton>=0) {
-                state->pendingKeyMapLetter=letter;
-                state->pressedAction=-1;
-                state->pinchDistance=pointerDistance(event);
-                return 1;
-            }
-            const int slot=state->renderer.keyMapButtonAt(state->scene,x,y);
-            if(slot>=0) {
-                state->selectedKeyMapButton=slot;
-                state->draggingKeyMapButton=slot;
-                state->pressedAction=-1;
-                state->pinchDistance=pointerDistance(event);
-                return 1;
-            }
-        } else if(state->running) {
-            const int slot=state->renderer.keyMapButtonAt(state->scene,x,y);
-            if(slot>=0) {
-                state->activeVirtualButton=slot;
-                state->virtualButtonDown[static_cast<std::size_t>(slot)]=true;
-                state->pressedAction=-1;
-                state->pinchDistance=pointerDistance(event);
-                return 1;
-            }
-        }
-        const bool viewportTouch=x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop());
-        if(state->running&&viewportTouch) {
-            const float centerX=viewLeft+78.0f;
-            const float centerY=static_cast<float>(ANativeWindow_getHeight(app->window))-105.0f;
-            const float jx=x-centerX,jy=y-centerY;
-            if(jx*jx+jy*jy<=82.0f*82.0f) {
-                state->joystickActive=true;
-                state->joystickPointerId=AMotionEvent_getPointerId(event,0);
-                updateJoystick(*state,x,y,ANativeWindow_getHeight(app->window));
-                state->pressedAction=-1;
-                state->pinchDistance=0.0f;
-                return 1;
-            }
-        }
-        // Direct world-axis handles work even when MOVE mode is not toggled.
+        const bool viewportTouch=x>=viewLeft&&x<viewRight&&
+                                 y>=static_cast<float>(state->renderer.viewportTop());
         if(viewportTouch&&selectedObject(*state)) {
             state->draggingAxis=state->renderer.pickGizmoAxis(state->scene,state->selectedIndex,x,y);
             if(state->draggingAxis>=0) {
-                state->activeAxis=state->draggingAxis;
-                state->pressedAction=-1;
+                state->activeAxis=state->draggingAxis;state->pressedAction=-1;
             }
         }
         state->draggingPrimitive=state->pressedAction>=10&&state->pressedAction<=13;
@@ -506,23 +621,20 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         return 1;
     }
     if(action==AMOTION_EVENT_ACTION_POINTER_DOWN) {
-        state->pinchDistance=pointerDistance(event);
-        return 1;
+        if(state->running){claimRunPointer(pointerIndex);return 1;}
+        state->pinchDistance=pointerDistance(event);return 1;
     }
-    if(action==AMOTION_EVENT_ACTION_MOVE&&state->touchActive) {
-        state->pointerX=x;
-        state->pointerY=y;
-        if(state->draggingKeyMapButton>=0) {
-            state->renderer.moveKeyMapButton(state->scene,state->draggingKeyMapButton,x,y);
+    if(action==AMOTION_EVENT_ACTION_MOVE) {
+        if(state->running) {
+            if(state->joystickPointerId>=0) {
+                const int index=AMotionEvent_findPointerIndex(event,state->joystickPointerId);
+                if(index>=0)updateJoystick(*state,AMotionEvent_getX(event,index),
+                                           AMotionEvent_getY(event,index),screenHeight);
+            }
             return 1;
         }
-        if(state->activeVirtualButton>=0) return 1;
-        if(state->joystickActive) {
-            updateJoystick(*state,x,y,ANativeWindow_getHeight(app->window));
-            state->lastX=x;
-            state->lastY=y;
-            return 1;
-        }
+        if(!state->touchActive)return 0;
+        state->pointerX=x;state->pointerY=y;
         if(pointerCount>=2U) {
             const float distance=pointerDistance(event);
             if(state->pinchDistance>0.0f&&distance>0.0f)
@@ -534,91 +646,62 @@ int32_t onInput(android_app* app,AInputEvent* event) {
             state->renderer.dragObjectAlongAxis(state->scene,state->selectedIndex,state->draggingAxis,
                                                 state->lastX,state->lastY,x,y);
         } else {
-            const float dx=x-state->lastX;
-            const float dy=y-state->lastY;
+            const float dx=x-state->lastX,dy=y-state->lastY;
             const bool inViewport=state->downX>=viewLeft&&state->downX<viewRight&&
                                   state->downY>=static_cast<float>(state->renderer.viewportTop());
             if(inViewport) {
                 if(state->moveMode) {
                     if(auto* object=selectedObject(*state)) {
                         const float amount=0.012f;
-                        if(state->activeAxis==0) object->position.x+=dx*amount;
-                        else if(state->activeAxis==1) object->position.y-=dy*amount;
+                        if(state->activeAxis==0)object->position.x+=dx*amount;
+                        else if(state->activeAxis==1)object->position.y-=dy*amount;
                         else object->position.z+=dx*amount;
                     }
-                } else {
-                    state->scene.camera.orbit(-dx*0.008f,-dy*0.008f);
-                }
+                } else state->scene.camera.orbit(-dx*0.008f,-dy*0.008f);
             }
         }
-        state->lastX=x;
-        state->lastY=y;
-        return 1;
+        state->lastX=x;state->lastY=y;return 1;
     }
     if(action==AMOTION_EVENT_ACTION_POINTER_UP) {
-        const int pointerIndex=(AMotionEvent_getAction(event)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
-        if(state->joystickPointerId>=0&&AMotionEvent_getPointerId(event,pointerIndex)==state->joystickPointerId) {
-            state->joystickActive=false;
-            state->joystickPointerId=-1;
-            state->joystickX=state->joystickY=0.0f;
+        if(state->running) {
+            if(pointerIndex>=0&&static_cast<std::size_t>(pointerIndex)<pointerCount)
+                releaseRunPointer(AMotionEvent_getPointerId(event,pointerIndex));
+            return 1;
         }
-        state->pinchDistance=0.0f;
-        return 1;
+        state->pinchDistance=0.0f;return 1;
     }
     if(action==AMOTION_EVENT_ACTION_UP||action==AMOTION_EVENT_ACTION_CANCEL) {
+        const int pointerId=AMotionEvent_getPointerId(event,0);
+        if(state->running) {
+            if(action==AMOTION_EVENT_ACTION_UP) {
+                releaseRunPointer(pointerId);
+                if(state->pressedAction==3&&std::abs(x-state->downX)<18.0f&&
+                   std::abs(y-state->downY)<18.0f)handleEditorAction(app,*state,3);
+            } else {
+                state->joystickPointerId=-1;state->joystickActive=false;
+                state->throttlePointerId=-1;state->brakePointerId=-1;
+                state->throttlePressed=false;state->brakePressed=false;
+                state->joystickX=state->joystickY=0.0f;
+            }
+            state->touchActive=false;state->pressedAction=-1;return 1;
+        }
         if(action==AMOTION_EVENT_ACTION_UP) {
-            if(state->activeVirtualButton>=0) {
-                state->virtualButtonDown[static_cast<std::size_t>(state->activeVirtualButton)]=false;
-                state->activeVirtualButton=-1;
-                state->touchActive=false;
-                state->pinchDistance=0.0f;
-                return 1;
-            }
-            if(state->draggingKeyMapButton>=0) {
-                saveScene(*state);
-                state->draggingKeyMapButton=-1;
-                state->touchActive=false;
-                state->pinchDistance=0.0f;
-                return 1;
-            }
-            if(state->pendingKeyMapLetter>=0&&state->selectedKeyMapButton>=0) {
-                auto& key=state->scene.keyMap[static_cast<std::size_t>(state->selectedKeyMapButton)];
-                key.keyName=std::string("KEY_")+static_cast<char>('A'+state->pendingKeyMapLetter);
-                saveScene(*state);
-                state->pendingKeyMapLetter=-1;
-                state->touchActive=false;
-                state->pinchDistance=0.0f;
-                return 1;
-            }
-            if(state->draggingPrimitive) {
-                if(x>=viewLeft&&x<viewRight&&y>=static_cast<float>(state->renderer.viewportTop())) {
-                    const kix::Vector3 position=state->renderer.screenToGround(state->scene,x,y);
-                    addPrimitive(*state,state->draggedPrimitiveType,position);
-                }
+            if(state->draggingPrimitive&&x>=viewLeft&&x<viewRight&&
+               y>=static_cast<float>(state->renderer.viewportTop())) {
+                addPrimitive(*state,state->draggedPrimitiveType,state->renderer.screenToGround(state->scene,x,y));
             } else if(state->pressedAction>=0&&std::abs(x-state->downX)<18.0f&&
                       std::abs(y-state->downY)<18.0f) {
                 handleEditorAction(app,*state,state->pressedAction);
             } else if(state->pressedAction<0&&state->draggingAxis<0&&state->downX>=viewLeft&&
                       state->downX<viewRight&&state->downY>=static_cast<float>(state->renderer.viewportTop())) {
                 const int picked=state->renderer.pickObject(state->scene,0.0f,x,y);
-                if(picked>=0) selectObject(*state,picked);
+                if(picked>=0)selectObject(*state,picked);
             }
         }
-        state->touchActive=false;
-        state->joystickActive=false;
-        state->joystickPointerId=-1;
-        state->joystickX=state->joystickY=0.0f;
-        state->pressedAction=-1;
-        if(state->activeVirtualButton>=0)
-            state->virtualButtonDown[static_cast<std::size_t>(state->activeVirtualButton)]=false;
-        state->activeVirtualButton=-1;
-        state->draggingKeyMapButton=-1;
-        state->pendingKeyMapLetter=-1;
-        state->draggingPrimitive=false;
-        state->draggedPrimitiveType=-1;
-        state->draggingAxis=-1;
-        state->pinchDistance=0.0f;
-        return 1;
+        state->touchActive=false;state->joystickActive=false;state->joystickPointerId=-1;
+        state->joystickX=state->joystickY=0.0f;state->pressedAction=-1;
+        state->draggingPrimitive=false;state->draggedPrimitiveType=-1;
+        state->draggingAxis=-1;state->pinchDistance=0.0f;return 1;
     }
     return 0;
 }
@@ -688,6 +771,7 @@ bool initializeGraphics(android_app* app,AppState& state) {
     }
     state.rendererReady=true;
     loadTextureAssets(app,state);
+    installBundledModels(app);
     loadSceneModels(app,state);
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
@@ -795,9 +879,6 @@ void android_main(android_app* app) {
             const float now=elapsed(state.start);
             const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
             state.lastFrameTime=now;
-            std::array<bool,16> mappedKeys{};
-            for(std::size_t i=0;i<mappedKeys.size();++i)
-                mappedKeys[i]=state.virtualButtonDown[i]||state.hardwareButtonDown[i];
             if(state.running) {
                 // VehicleDynamics integrates the player chassis; PhysicsWorld resolves its
                 // contacts with barriers and other bodies after wheel forces are applied.
@@ -807,19 +888,54 @@ void android_main(android_app* app) {
                     state.vehicleState.linearVelocity=state.velocities.size()>i?state.velocities[i]:kix::Vector3{};
                     state.vehicleState.angularVelocity=object.rigidBody.angularVelocity;
                     kix::VehicleInput input;
-                    input.throttle=std::clamp(state.joystickY+(mappedKeys[0]?1.0f:0.0f)-
-                                              (mappedKeys[2]?1.0f:0.0f),-1.0f,1.0f);
-                    input.steering=std::clamp(state.joystickX+(mappedKeys[3]?1.0f:0.0f)-
-                                              (mappedKeys[1]?1.0f:0.0f),-1.0f,1.0f);
-                    input.handbrake=mappedKeys[4]?1.0f:0.0f;
-                    input.brake=mappedKeys[5]?1.0f:0.0f;
+                    input.throttle=state.throttlePressed?1.0f:0.0f;
+                    input.steering=std::clamp(-state.joystickX,-1.0f,1.0f);
+                    input.brake=state.brakePressed?1.0f:0.0f;
+                    input.handbrake=0.0f;
                     if(!state.vehicle.step(state.scene,object.id,input,state.vehicleState,delta,-1.0f))
                         KIX_LOGE("VEHICLE_STEP_FAILED: object=%s",object.name.c_str());
                     if(state.velocities.size()<state.scene.objects.size())
                         state.velocities.resize(state.scene.objects.size());
                     state.velocities[i]=state.vehicleState.linearVelocity;
                 }
+                const std::vector<kix::Vector3> previousVelocities=state.velocities;
                 kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+                if(state.npcImpactHold.size()<state.scene.objects.size())
+                    state.npcImpactHold.resize(state.scene.objects.size(),0.0f);
+                for(std::size_t i=0;i<state.scene.objects.size();++i) {
+                    auto& npc=state.scene.objects[i];
+                    if(!npc.npcEnabled)continue;
+                    const kix::Vector3 before=i<previousVelocities.size()?previousVelocities[i]:kix::Vector3{};
+                    const kix::Vector3 after=i<state.velocities.size()?state.velocities[i]:kix::Vector3{};
+                    if((after-before).length()>1.0f)state.npcImpactHold[i]=2.0f;
+                    else state.npcImpactHold[i]=std::max(0.0f,state.npcImpactHold[i]-delta);
+                    // Let the capsule and the glTF skeleton tumble on impact, then softly
+                    // restore an upright stance instead of snapping the character instantly.
+                    if(state.npcImpactHold[i]<=0.0f) {
+                        const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
+                            npc.rotationDegrees*(3.1415926535f/180.0f));
+                        const kix::Vector3 currentUp=orientation.rotate({0.0f,1.0f,0.0f}).normalized();
+                        const kix::Vector3 tilt=kix::Vector3::cross(currentUp,{0.0f,1.0f,0.0f});
+                        npc.rigidBody.angularVelocity.x+=(tilt.x*7.0f-npc.rigidBody.angularVelocity.x*2.2f)*delta;
+                        npc.rigidBody.angularVelocity.z+=(tilt.z*7.0f-npc.rigidBody.angularVelocity.z*2.2f)*delta;
+                    }
+                }
+
+                for(const auto& vehicleObject:state.scene.objects) {
+                    if(!vehicleObject.vehicleEnabled)continue;
+                    const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
+                        vehicleObject.rotationDegrees*(3.1415926535f/180.0f));
+                    const kix::Vector3 desiredPosition=vehicleObject.position+
+                        orientation.rotate({0.0f,3.8f,8.2f});
+                    const kix::Vector3 desiredTarget=vehicleObject.position+
+                        orientation.rotate({0.0f,0.75f,-1.4f});
+                    const float follow=std::clamp(delta*4.0f,0.0f,1.0f);
+                    state.scene.camera.setPosition(state.scene.camera.position()+
+                        (desiredPosition-state.scene.camera.position())*follow);
+                    state.scene.camera.setTarget(state.scene.camera.target()+
+                        (desiredTarget-state.scene.camera.target())*follow);
+                    break;
+                }
                 for(std::size_t i=0;i<state.scene.objects.size();++i) {
                     if(state.scene.objects[i].vehicleEnabled) {
                         state.vehicleState.linearVelocity=state.velocities[i];
@@ -830,17 +946,19 @@ void android_main(android_app* app) {
             if(state.running&&!state.luaScriptFailed) {
                 std::string luaError;
                 if(!state.lua.update(delta,state.scene,state.selectedIndex,state.joystickX,state.joystickY,
-                                     state.joystickActive,mappedKeys,&luaError)) {
+                                     state.joystickActive,state.throttlePressed?1.0f:0.0f,
+                                     state.brakePressed?1.0f:0.0f,&luaError)) {
                     KIX_LOGE("KIX_LUA_RUNTIME_ERROR: %s",luaError.c_str());
                     state.luaScriptFailed=true;
                 }
             }
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
+            state.renderer.setRuntimeMode(state.running);
             state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
-                                         state.running,state.keyMapMode,state.colorPaletteMode,
-                                         state.selectedKeyMapButton,mappedKeys,
+                                         state.running,state.colorPaletteMode,
                                          state.joystickX,state.joystickY,state.joystickActive,
+                                         state.throttlePressed,state.brakePressed,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
             if(!state.firstFrameLogged) {

@@ -1,6 +1,9 @@
 plugins {
     id 'com.android.application'
 }
+def bundledModelZip = rootProject.file('kixEngine.zip')
+def generatedModelAssets = layout.buildDirectory.dir('generated/kix-model-assets')
+
 android {
     namespace 'com.kix.engine'
     compileSdk 35
@@ -29,8 +32,48 @@ android {
             version '3.22.1'
         }
     }
+    sourceSets {
+        main {
+            assets.srcDir(generatedModelAssets)
+        }
+    }
     buildTypes {
         debug { minifyEnabled false }
         release { minifyEnabled false }
     }
+}
+
+
+// Extract the original model pack into APK assets at build time, avoiding duplicate
+// copies of all source textures and binary buffers in Git.
+tasks.register('prepareKixModelAssets') {
+    inputs.file(bundledModelZip)
+    outputs.dir(generatedModelAssets)
+    doLast {
+        if (!bundledModelZip.exists()) {
+            throw new GradleException("Required model pack not found: ${bundledModelZip}")
+        }
+        def outputDir = generatedModelAssets.get().asFile
+        delete(outputDir)
+        outputDir.mkdirs()
+        copy {
+            from zipTree(bundledModelZip)
+            include 'kixEngine/2023_bmw_m3_touring/**'
+            include 'kixEngine/ccity_building_set_1/**'
+            include 'kixEngine/game_npc_character/**'
+            into outputDir
+        }
+        def modelRoot = new File(outputDir, 'kixEngine')
+        def modelFiles = fileTree(modelRoot).files.sort { it.path }
+        def manifest = new File(modelRoot, '.asset_manifest.txt')
+        manifest.parentFile.mkdirs()
+        manifest.text = modelFiles.collect { it.path.substring(modelRoot.path.length() + 1) }.join(System.lineSeparator()) + System.lineSeparator()
+        def count = modelFiles.size()
+        if (count < 6) throw new GradleException("Model pack extraction incomplete: ${count} files")
+        logger.lifecycle("Kix model pack: packaged ${count} glTF/texture/license files")
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('prepareKixModelAssets')
 }
