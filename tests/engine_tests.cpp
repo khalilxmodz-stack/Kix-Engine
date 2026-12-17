@@ -140,7 +140,7 @@ scene = {
     {id=41,type="sphere",name="Lua Player",position={x=0,y=2,z=0},
      rotation={x=1,y=2,z=3},scale={x=1.5,y=1.5,z=1.5},
      color={x=0.2,y=0.5,z=0.8},roughness=0.25,metallic=0.7,
-     collision=true,texture="checker",model="models/car.glb",
+     collision=true,vehicle=true,texture="checker",model="models/car.glb",
      body={type="dynamic",shape="sphere",radius=0.55,height=1.2,mass=850,friction=0.8,restitution=0.2,
            linear_damping=0.1,angular_damping=0.2,angular_velocity={x=0.1,y=0,z=0},
            gravity_scale=1.0,use_gravity=true}},
@@ -177,6 +177,7 @@ end
     CHECK(scene.objects[0].collisionEnabled);
     CHECK(scene.objects[0].textureName=="checker");
     CHECK(scene.objects[0].modelPath=="models/car.glb");
+    CHECK(scene.objects[0].vehicleEnabled);
     CHECK(near(scene.objects[0].rigidBody.mass,850.0f));
     CHECK(near(scene.objects[0].rigidBody.friction,0.8f));
     CHECK(near(scene.objects[0].rigidBody.restitution,0.2f));
@@ -200,6 +201,7 @@ end
     CHECK(restored.objects[1].parentId==scene.objects[1].parentId);
     CHECK(restored.objects[0].textureName=="stone");
     CHECK(restored.objects[0].modelPath=="models/car.glb");
+    CHECK(restored.objects[0].vehicleEnabled);
     CHECK(near(restored.objects[0].rigidBody.mass,850.0f));
     CHECK(near(restored.objects[0].rigidBody.friction,0.8f));
     CHECK(near(restored.objects[0].rigidBody.restitution,0.2f));
@@ -412,6 +414,7 @@ void testFourWheelVehicleDynamics() {
     kix::VehicleDynamics vehicle;kix::VehicleState state;kix::VehicleInput input;input.throttle=1.0f;
     for(int i=0;i<180;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
     CHECK(state.linearVelocity.z<0.0f);
+    CHECK(scene.objects[0].vehicleEnabled);
     input.throttle=0.0f;input.brake=1.0f;const float before=state.linearVelocity.length();
     for(int i=0;i<60;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
     CHECK(state.linearVelocity.length()<before);

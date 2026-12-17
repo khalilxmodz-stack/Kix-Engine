@@ -64,3 +64,10 @@ ctest --test-dir build --output-on-failure
 ~~~
 
 CI success is necessary but does not replace physical-device testing across the supported Android GPU and CPU families. The original Kix Engine code is released under The Unlicense; third-party components retain their own licenses.
+
+
+## Android vehicle test runtime
+
+The starter Android scene is now a vehicle-physics test scene. Mark one scene object with vehicle = true; the native runtime routes the left virtual stick and keyboard input into VehicleDynamics. The default controls are forward/reverse on the stick Y axis, steering on X, WASD as digital overrides, Space for handbrake and J for brake. The vehicle dynamics owns the chassis integration while PhysicsWorld resolves contacts with static barriers and other rigid bodies.
+
+The included starter chassis is a primitive placeholder, not an imported production car mesh. The four-wheel force model currently samples the configured ground height; it is not yet performing wheel raycasts against arbitrary city geometry.

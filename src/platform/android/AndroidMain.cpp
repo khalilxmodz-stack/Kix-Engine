@@ -41,6 +41,8 @@ struct AppState {
     kix::GLES3Renderer renderer;
     kix::SceneDocument scene;
     kix::LuaRuntime lua;
+    kix::VehicleDynamics vehicle;
+    kix::VehicleState vehicleState;
     bool rendererReady{false};
     bool firstFrameLogged{false};
     bool moveMode{false};
@@ -318,6 +320,7 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
             state.moveMode=false;
         }
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
+        state.vehicleState=kix::VehicleState{};
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
         return;
@@ -768,10 +771,32 @@ void android_main(android_app* app) {
             const float now=elapsed(state.start);
             const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
             state.lastFrameTime=now;
-            if(state.running) kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
             std::array<bool,16> mappedKeys{};
             for(std::size_t i=0;i<mappedKeys.size();++i)
                 mappedKeys[i]=state.virtualButtonDown[i]||state.hardwareButtonDown[i];
+            if(state.running) {
+                // VehicleDynamics integrates the player chassis; PhysicsWorld resolves its
+                // contacts with barriers and other bodies after wheel forces are applied.
+                for(std::size_t i=0;i<state.scene.objects.size();++i) {
+                    auto& object=state.scene.objects[i];
+                    if(!object.vehicleEnabled)continue;
+                    state.vehicleState.linearVelocity=state.velocities.size()>i?state.velocities[i]:kix::Vector3{};
+                    state.vehicleState.angularVelocity=object.rigidBody.angularVelocity;
+                    kix::VehicleInput input;
+                    input.throttle=std::clamp(state.joystickY+(mappedKeys[0]?1.0f:0.0f)-
+                                              (mappedKeys[2]?1.0f:0.0f),-1.0f,1.0f);
+                    input.steering=std::clamp(state.joystickX+(mappedKeys[3]?1.0f:0.0f)-
+                                              (mappedKeys[1]?1.0f:0.0f),-1.0f,1.0f);
+                    input.handbrake=mappedKeys[4]?1.0f:0.0f;
+                    input.brake=mappedKeys[5]?1.0f:0.0f;
+                    if(!state.vehicle.step(state.scene,object.id,input,state.vehicleState,delta,-1.0f))
+                        KIX_LOGE("VEHICLE_STEP_FAILED: object=%s",object.name.c_str());
+                    if(state.velocities.size()<state.scene.objects.size())
+                        state.velocities.resize(state.scene.objects.size());
+                    state.velocities[i]=state.vehicleState.linearVelocity;
+                }
+                kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+            }
             if(state.running&&!state.luaScriptFailed) {
                 std::string luaError;
                 if(!state.lua.update(delta,state.scene,state.selectedIndex,state.joystickX,state.joystickY,

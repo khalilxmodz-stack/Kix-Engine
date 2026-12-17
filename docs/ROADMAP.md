@@ -12,6 +12,7 @@ The target is one mobile open-world driving/action game. Work is prioritized aro
 - [x] Fixed-step integration and angular damping.
 - [x] Character capsule approximation, stair stepping, slope-angle limit and ground snapping.
 - [x] Four-wheel suspension springs/dampers, anti-roll load transfer, steering, tire-force limits, throttle and brakes.
+- [x] Android test-scene wiring: joystick/keyboard driving controls feed the native vehicle runtime.
 
 ## Next physics work
 - [ ] Triangle mesh and convex-hull collision, with cooking/cache for static environment geometry.

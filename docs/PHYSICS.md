@@ -40,3 +40,8 @@ body = {
   use_gravity = true
 }
 ~~~
+
+
+## Android runtime wiring
+
+A scene object with vehicle = true is driven by the native VehicleDynamics step while the application RUN simulation is active. The engine does not also integrate that chassis as an ordinary free rigid body; the general physics world still includes it in collision broadphase/contact response. The single-game runtime forwards the virtual joystick and mapped keyboard values to throttle, steering, brake and handbrake.

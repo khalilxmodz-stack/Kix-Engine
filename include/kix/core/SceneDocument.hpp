@@ -36,7 +36,7 @@ struct SceneObjectSpec {
     Vector3 position{},rotationDegrees{},scale{1.0f,1.0f,1.0f};
     Material material{};
     Vector3 movePerSecond{},rotatePerSecondDegrees{};
-    bool spin{false},collisionEnabled{false};
+    bool spin{false},collisionEnabled{false},vehicleEnabled{false};
     std::string textureName;
     std::string modelPath;
     RigidBody rigidBody{};

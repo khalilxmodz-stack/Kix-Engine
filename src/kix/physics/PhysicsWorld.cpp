@@ -256,6 +256,7 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,fl
     const float dt=frame/count;
     for(int sub=0;sub<count;++sub){
         for(std::size_t i=0;i<scene.objects.size();++i){auto& o=scene.objects[i];auto& v=velocities[i];
+            if(o.vehicleEnabled)continue; // VehicleDynamics owns chassis integration; contacts still run below.
             if(o.rigidBody.type==RigidBodyType::Static||plane(o)){if(o.rigidBody.type==RigidBodyType::Static)v={};continue;}
             if(o.rigidBody.type==RigidBodyType::Kinematic){o.position+=o.movePerSecond*dt;integrateRotation(o,dt);continue;}
             if(o.rigidBody.useGravity)v.y-=9.81f*std::clamp(o.rigidBody.gravityScale,0.0f,4.0f)*dt;
@@ -276,7 +277,7 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,fl
         for(std::size_t i=0;i<scene.objects.size();++i){auto& body=scene.objects[i];if(!body.collisionEnabled||plane(body)||invMass(body)<=0)continue;
             for(auto& p:scene.objects){if(!p.collisionEnabled||!plane(p))continue;Contact c;Vector3 staticVelocity{};
                 if(contact(body,p,c))resolve(body,p,velocities[i],staticVelocity,c);}}
-        for(std::size_t i=0;i<scene.objects.size();++i){auto& o=scene.objects[i];if(invMass(o)<=0)continue;
+        for(std::size_t i=0;i<scene.objects.size();++i){auto& o=scene.objects[i];if(invMass(o)<=0||o.vehicleEnabled)continue;
             const float floor=groundY+planeSupport(o,{0,1,0});if(o.position.y<floor){o.position.y=floor;if(velocities[i].y<0)velocities[i].y=0;}}
     }
 }
@@ -342,7 +343,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float throttle=std::clamp(input.throttle,-1.0f,1.0f),brake=std::clamp(input.brake,0.0f,1.0f);
     const float hand=std::clamp(input.handbrake,0.0f,1.0f),steer=std::clamp(input.steering,-1.0f,1.0f);
     state.steeringAngle+=(steer*config_.maxSteerRadians-state.steeringAngle)*(1.0f-std::exp(-config_.steeringResponse*dt));
-    body->rigidBody.type=RigidBodyType::Dynamic;body->rigidBody.mass=config_.mass;
+    body->rigidBody.type=RigidBodyType::Dynamic;body->rigidBody.mass=config_.mass;body->vehicleEnabled=true;
     const Quaternion q=rotationOf(*body);Vector3 total{0,-9.81f*config_.mass,0},torque{};
     std::array<float,4> compress{};std::array<Vector3,4> arms{},forward{},right{};
     for(std::size_t i=0;i<4;++i){arms[i]=q.rotate(config_.wheelOffsets[i]);const Vector3 wheel=body->position+arms[i];

@@ -223,6 +223,7 @@ bool LuaRuntime::loadScene(const std::string& source,SceneDocument& output,std::
                 return fail("scene object rotation_speed contains an invalid number or type");
             object.spin=readBool(state_,-1,"spin",false);
             object.collisionEnabled=readBool(state_,-1,"collision",false);
+            object.vehicleEnabled=readBool(state_,-1,"vehicle",false);
             object.textureName=readString(state_,-1,"texture",{});
             object.modelPath=readString(state_,-1,"model",{});
             if(object.modelPath.size()>1024U) return fail("scene object model path exceeds 1024 bytes");
@@ -400,6 +401,7 @@ std::string LuaRuntime::serializeScene(const SceneDocument& scene){
         out<<", roughness="<<o.material.roughness<<", metallic="<<o.material.metallic<<", velocity=";writeVector(out,o.movePerSecond);
         out<<", rotation_speed=";writeVector(out,o.rotatePerSecondDegrees);
         out<<", spin="<<(o.spin?"true":"false")<<", collision="<<(o.collisionEnabled?"true":"false")
+           <<", vehicle="<<(o.vehicleEnabled?"true":"false")
            <<", texture="<<quote(o.textureName)<<", model="<<quote(o.modelPath)
            <<", body={type="<<quote(bodyTypeName(o.rigidBody.type))
            <<", mass="<<o.rigidBody.mass<<", friction="<<o.rigidBody.friction
