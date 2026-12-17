@@ -61,7 +61,7 @@ void resolveContact(SceneObjectSpec& a, SceneObjectSpec& b, Vector3& va, Vector3
     if (invSum <= 0.0f) return;
 
     constexpr float correctionPercent = 1.0f;
-    constexpr float slop = 0.001f;
+    constexpr float slop = 0.0f;
     const float correction = std::max(contact.penetration - slop, 0.0f) *
                              correctionPercent / invSum;
     a.position -= contact.normal * (correction * invA);
