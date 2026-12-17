@@ -244,7 +244,6 @@ void testActiveCollision() {
     scene.objects={left,right};
     std::vector<kix::Vector3> velocities;
     kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-100.0f);
-    std::cerr<<"DEBUG active gap="<<(scene.objects[1].position.x-scene.objects[0].position.x)<<" v0="<<velocities[0].x<<" v1="<<velocities[1].x<<"\\n";
     CHECK(scene.objects[1].position.x-scene.objects[0].position.x>=0.999f);
 }
 
@@ -355,7 +354,6 @@ void testRigidBodyResponse() {
     std::vector<kix::Vector3> velocities(2);
     velocities[1].x=-4.0f;
     kix::PhysicsWorld::step(scene,velocities,1.0f/60.0f,-100.0f);
-    std::cerr<<"DEBUG rigid gap="<<(scene.objects[1].position.x-scene.objects[0].position.x)<<" v1="<<velocities[1].x<<"\\n";
     CHECK(scene.objects[1].position.x-scene.objects[0].position.x>=0.999f);
     CHECK(velocities[1].x>0.0f);
 }

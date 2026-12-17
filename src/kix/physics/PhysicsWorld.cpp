@@ -115,7 +115,11 @@ bool boxBox(const SceneObjectSpec& a,const SceneObjectSpec& b,Contact& c) noexce
         const float ra=ea[i1]*AR[i2][j]+ea[i2]*AR[i1][j],rb=eb[j1]*AR[i][j2]+eb[j2]*AR[i][j1];
         const float p=std::abs(t[i2]*R[i1][j]-t[i1]*R[i2][j]);const Vector3 n=Vector3::cross(A[i],B[j]);
         if(n.lengthSquared()>1e-8f&&!test(n.normalized(),ra+rb-p))return false;}
-    c.normal=normal;c.depth=best;c.point=(support(a,normal)+support(b,-normal))*0.5f;return true;
+    c.normal=normal;c.depth=best;
+    const float ra=Vector3::dot(support(a,normal)-a.position,normal);
+    const float rb=Vector3::dot(support(b,-normal)-b.position,-normal);
+    c.point=(a.position+b.position)*0.5f+normal*((ra-rb)*0.5f);
+    return true;
 }
 void segmentClosest(const Vector3& p1,const Vector3& q1,const Vector3& p2,const Vector3& q2,
                     Vector3& c1,Vector3& c2) noexcept {
