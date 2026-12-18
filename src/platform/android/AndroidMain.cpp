@@ -312,6 +312,7 @@ void loadSceneModels(android_app* app,AppState& state) {
     // Older app installs persisted scene.lua under internalDataPath. Those scenes still
     // point at models/kixEngine/, while this release installs the same assets under models/bomb/.
     bool migratedModelPaths=false;
+    bool migratedVehicleAsset=false;
     for(auto& object:state.scene.objects) {
         std::size_t position=object.modelPath.find("kixEngine/");
         while(position!=std::string::npos) {
@@ -319,10 +320,21 @@ void loadSceneModels(android_app* app,AppState& state) {
             migratedModelPaths=true;
             position=object.modelPath.find("kixEngine/",position+std::string("bomb/").size());
         }
+        if (object.vehicleEnabled &&
+            (object.modelPath.find("2023_bmw_m3_touring")!=std::string::npos ||
+             object.name=="BMW M3 Touring")) {
+            object.modelPath="models/bomb/new_car/scene.gltf";
+            object.name="Offroad Car";
+            object.rigidBody.colliderHalfExtents={0.82f,0.44f,1.10f};
+            migratedVehicleAsset=true;
+        }
     }
-    if(migratedModelPaths) {
-        if(saveScene(state)) KIX_LOGI("KIX_SCENE_MODEL_PATHS_MIGRATED: kixEngine -> bomb");
-        else KIX_LOGE("KIX_SCENE_MODEL_PATH_MIGRATION_SAVE_FAILED");
+    if(migratedModelPaths||migratedVehicleAsset) {
+        if(saveScene(state)) {
+            if(migratedVehicleAsset)
+                KIX_LOGI("KIX_VEHICLE_ASSET_MIGRATED: BMW -> bundled Offroad Car");
+            else KIX_LOGI("KIX_SCENE_MODEL_PATHS_MIGRATED: kixEngine -> bomb");
+        } else KIX_LOGE("KIX_SCENE_MODEL_PATH_MIGRATION_SAVE_FAILED");
     }
     const char* external=app->activity->externalDataPath;
     const char* internal=app->activity->internalDataPath;

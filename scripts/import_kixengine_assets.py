@@ -13,7 +13,7 @@ ARCHIVE = Path("kixEngine.zip")
 DESTINATION = Path("bomb")
 STAGING = Path(".bomb-importing")
 PREFIX = "kixEngine/"
-MODELS = ("2023_bmw_m3_touring", "ccity_building_set_1", "game_npc_character")
+MODELS = ("2023_bmw_m3_touring", "new_car", "ccity_building_set_1", "game_npc_character")
 
 
 def validate_tree(root: Path) -> int:
@@ -21,9 +21,12 @@ def validate_tree(root: Path) -> int:
     for name in MODELS:
         folder = root / name
         gltf, license_file = folder / "scene.gltf", folder / "license.txt"
-        if not gltf.is_file() or not license_file.is_file():
-            raise SystemExit(f"Missing glTF or original license file: {folder}")
+        if not gltf.is_file():
+            raise SystemExit(f"Missing glTF model: {folder}")
         model = json.loads(gltf.read_text(encoding="utf-8"))
+        license_metadata = model.get("asset", {}).get("extras", {}).get("license", "")
+        if not license_file.is_file() and not license_metadata:
+            raise SystemExit(f"Missing original license attribution: {folder}")
         missing = []
         for asset in model.get("buffers", []) + model.get("images", []):
             uri = asset.get("uri", "")

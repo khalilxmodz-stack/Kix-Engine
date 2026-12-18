@@ -83,19 +83,19 @@ scene = {
   objects = {
     {
       type = "cube",
-      name = "BMW M3 Touring",
-      model = "models/bomb/2023_bmw_m3_touring/scene.gltf",
+      name = "Offroad Car",
+      model = "models/bomb/new_car/scene.gltf",
       position = {x=0.0, y=0.90, z=8.0},
       rotation = {x=0.0, y=0.0, z=0.0},
       scale = {x=1.0, y=1.0, z=1.0},
       color = {x=1.0, y=1.0, z=1.0},
       roughness = 0.28,
-      metallic = 0.62,
+      metallic = 0.10,
       collision = true,
       vehicle = true,
       body = {
         type="dynamic", shape="box",
-        collider_half_extents={x=1.05,y=0.44,z=2.32},
+        collider_half_extents={x=0.82,y=0.44,z=1.10},
         mass=1380.0, friction=0.92, restitution=0.02,
         linear_damping=0.025, angular_damping=0.09,
         use_gravity=true, continuous_collision=true, ccd_threshold=0.18

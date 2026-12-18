@@ -62,6 +62,7 @@ tasks.register('prepareKixModelAssets') {
             include '2023_bmw_m3_touring/**'
             include 'ccity_building_set_1/**'
             include 'game_npc_character/**'
+            include 'new_car/**'
             into modelRoot
         }
         def modelFiles = fileTree(modelRoot).files.sort { it.path }

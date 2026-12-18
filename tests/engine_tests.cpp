@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -338,6 +340,46 @@ void testModelImporters() {
     CHECK(kix::ModelImporter::loadImage(pngPath.string(),decoded,&error));
     CHECK(decoded.width==1&&decoded.height==1);
     CHECK(decoded.rgba.size()==4U);
+
+    // Verify the newly bundled Offroad Car is imported with its diffuse textures and
+    // normalized dimensions, including the required KHR specular/glossiness material extension.
+    const std::filesystem::path newCarPath("../bomb/new_car/scene.gltf");
+    CHECK(std::filesystem::is_regular_file(newCarPath));
+    if(std::filesystem::is_regular_file(newCarPath)) {
+        kix::ImportedModel newCar;
+        const bool newCarLoaded=kix::ModelImporter::load(newCarPath.string(),newCar,&error);
+        CHECK(newCarLoaded);
+        if(newCarLoaded) {
+            CHECK(!newCar.primitives.empty());
+            CHECK(newCar.primitives.size()<=64U);
+            CHECK(newCar.materials.size()==48U);
+            CHECK(newCar.images.size()==34U);
+            const auto texturedMaterials=static_cast<std::size_t>(std::count_if(
+                newCar.materials.begin(),newCar.materials.end(),[](const kix::ImportedMaterial& m) {
+                    return m.baseColorImage>=0;
+                }));
+            const auto decodedImages=static_cast<std::size_t>(std::count_if(
+                newCar.images.begin(),newCar.images.end(),[](const kix::ImportedImage& image) {
+                    return image.width>0&&image.height>0&&!image.rgba.empty();
+                }));
+            CHECK(texturedMaterials>=30U);
+            CHECK(decodedImages>=25U);
+            kix::Vector3 low{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
+                             std::numeric_limits<float>::max()};
+            kix::Vector3 high{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
+                              -std::numeric_limits<float>::max()};
+            for(const auto& primitive:newCar.primitives)for(const auto& vertex:primitive.mesh.vertices) {
+                low.x=std::min(low.x,vertex.position.x);low.y=std::min(low.y,vertex.position.y);
+                low.z=std::min(low.z,vertex.position.z);high.x=std::max(high.x,vertex.position.x);
+                high.y=std::max(high.y,vertex.position.y);high.z=std::max(high.z,vertex.position.z);
+            }
+            CHECK(high.x-low.x>2.5f);
+            CHECK(high.y-low.y>1.5f);
+            CHECK(high.z-low.z>2.5f);
+            CHECK(std::abs(low.x+high.x)<0.02f);
+            CHECK(std::abs(low.z+high.z)<0.02f);
+        }
+    }
 
     // Verify the bundled BMW no longer expands into thousands of GPU-sized submeshes.
     const std::filesystem::path bundledCar("../bomb/2023_bmw_m3_touring/scene.gltf");

@@ -747,6 +747,20 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                     if (image >= data->images && image < data->images + data->images_count)
                         material.baseColorImage = static_cast<int>(image - data->images);
                 }
+            } else if (source.has_pbr_specular_glossiness) {
+                // Sketchfab's Offroad Car uses the required KHR_materials_pbrSpecularGlossiness
+                // extension. Its diffuse texture is the visible albedo/base-colour map.
+                const auto& pbr = source.pbr_specular_glossiness;
+                material.material.baseColor = {pbr.diffuse_factor[0], pbr.diffuse_factor[1],
+                                               pbr.diffuse_factor[2]};
+                material.material.metallic = 0.08f;
+                material.material.roughness = std::clamp(1.0f - pbr.glossiness_factor,
+                                                         0.08f, 1.0f);
+                if (pbr.diffuse_texture.texture && pbr.diffuse_texture.texture->image) {
+                    const auto* image = pbr.diffuse_texture.texture->image;
+                    if (image >= data->images && image < data->images + data->images_count)
+                        material.baseColorImage = static_cast<int>(image - data->images);
+                }
             }
             parsed.materials.push_back(std::move(material));
         }
@@ -856,6 +870,44 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         }
     }
     parsed.primitives=std::move(compacted);
+
+    // The Sketchfab Offroad Car is authored in a sub-metre coordinate system.
+    // Normalize its imported static geometry to a realistic ~3 m vehicle and center
+    // it on the rigid-body origin so the wheel suspension and collider line up.
+    if (lower(path).find("new_car") != std::string::npos && parsed.skins.empty()) {
+        Vector3 minimum{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
+                        std::numeric_limits<float>::max()};
+        Vector3 maximum{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
+                        -std::numeric_limits<float>::max()};
+        bool hasBounds=false;
+        for (const auto& primitive : parsed.primitives) {
+            for (const auto& vertex : primitive.mesh.vertices) {
+                const Vector3& p=vertex.position;
+                if (!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)) continue;
+                minimum.x=std::min(minimum.x,p.x); minimum.y=std::min(minimum.y,p.y);
+                minimum.z=std::min(minimum.z,p.z); maximum.x=std::max(maximum.x,p.x);
+                maximum.y=std::max(maximum.y,p.y); maximum.z=std::max(maximum.z,p.z);
+                hasBounds=true;
+            }
+        }
+        if (hasBounds) {
+            const Vector3 center{(minimum.x+maximum.x)*0.5f,
+                                 (minimum.y+maximum.y)*0.5f,
+                                 (minimum.z+maximum.z)*0.5f};
+            constexpr float vehicleAssetScale=3.0f;
+            for (auto& primitive : parsed.primitives) {
+                for (auto& vertex : primitive.mesh.vertices) {
+                    vertex.position.x=(vertex.position.x-center.x)*vehicleAssetScale;
+                    vertex.position.y=(vertex.position.y-center.y)*vehicleAssetScale;
+                    vertex.position.z=(vertex.position.z-center.z)*vehicleAssetScale;
+                }
+            }
+            std::fprintf(stderr,
+                "KIX_OFFROAD_CAR_NORMALIZED: scale=%.1f size=(%.2f,%.2f,%.2f) centered=yes\\n",
+                vehicleAssetScale,(maximum.x-minimum.x)*vehicleAssetScale,
+                (maximum.y-minimum.y)*vehicleAssetScale,(maximum.z-minimum.z)*vehicleAssetScale);
+        }
+    }
     std::fprintf(stderr,"KIX_GLTF_PRIMITIVE_COMPACTION: model=%s before=%zu after=%zu materials=%zu\\n",
                  path.c_str(),originalPrimitiveCount,parsed.primitives.size(),parsed.materials.size());
     output = std::move(parsed);

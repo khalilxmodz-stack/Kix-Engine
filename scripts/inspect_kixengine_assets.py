@@ -8,7 +8,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 
 ROOT = Path("bomb")
-MODELS = ("2023_bmw_m3_touring", "ccity_building_set_1", "game_npc_character")
+MODELS = ("2023_bmw_m3_touring", "new_car", "ccity_building_set_1", "game_npc_character")
 
 
 def main() -> None:
@@ -18,9 +18,12 @@ def main() -> None:
     for name in MODELS:
         folder = ROOT / name
         gltf, license_file = folder / "scene.gltf", folder / "license.txt"
-        if not gltf.is_file() or not license_file.is_file():
-            raise SystemExit(f"Missing glTF or original license file: {folder}")
+        if not gltf.is_file():
+            raise SystemExit(f"Missing glTF model: {folder}")
         model = json.loads(gltf.read_text(encoding="utf-8"))
+        license_metadata = model.get("asset", {}).get("extras", {}).get("license", "")
+        if not license_file.is_file() and not license_metadata:
+            raise SystemExit(f"Missing original license attribution: {folder}")
         missing = []
         for asset in model.get("buffers", []) + model.get("images", []):
             uri = asset.get("uri", "")
@@ -52,8 +55,13 @@ def main() -> None:
               f"meshes={len(model.get('meshes', []))} vertices={vertices} triangles~={triangles} "
               f"skins={len(model.get('skins', []))} animations={len(model.get('animations', []))} "
               f"images={images} bounds={low}..{high}")
-        print(f"--- Original license: {folder / 'license.txt'} ---")
-        print(license_file.read_text(encoding="utf-8", errors="replace").strip())
+        if license_file.is_file():
+            print(f"--- Original license: {license_file} ---")
+            print(license_file.read_text(encoding="utf-8", errors="replace").strip())
+        else:
+            print(f"--- Original license metadata: {license_metadata} ---")
+            print(f"Source: {model.get('asset', {}).get('extras', {}).get('source', '')}")
+            print(f"Author: {model.get('asset', {}).get('extras', {}).get('author', '')}")
     print(f"ASSET_VALIDATION_OK: {len(MODELS)} models, {total_images} image references")
 
 
