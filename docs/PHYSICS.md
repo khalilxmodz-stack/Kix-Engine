@@ -20,7 +20,7 @@ The character controller uses a capsule-shaped collision approximation, substepp
 
 ## Vehicle dynamics
 
-VehicleDynamics models four wheels with independent raycasts against static planes, boxes and BVH-accelerated triangle meshes. Each wheel samples its contact point/normal and applies suspension spring/damper force, anti-roll load transfer, front steering, rear drive, friction-limited lateral tire force, throttle and brake. The chassis enters the same conservative swept-collision stage as other dynamic bodies. A ground-height plane is retained only as a fallback when no mesh/box surface is hit.
+VehicleDynamics models four wheels with independent raycasts against static planes, boxes and BVH-accelerated triangle meshes. Each wheel samples its contact point/normal and applies suspension spring/damper force, anti-roll load transfer, front steering, rear drive and a combined friction-circle limit. Engine torque fades into the configured top speed; steering lock progressively reduces as speed rises. Rolling resistance, aerodynamic drag and speed-dependent downforce improve high-speed stability. The chassis enters the same conservative swept-collision stage as other dynamic bodies. A ground-height plane is retained only as a fallback when no mesh/box surface is hit.
 
 ## Data in Lua
 
@@ -51,7 +51,7 @@ A scene object with vehicle = true is driven by the native VehicleDynamics step 
 
 ## Pedestrian collision response
 
-The bundled pedestrian uses a dynamic capsule collider with continuous collision detection and angular impulses from off-centre car contacts. A strong impact starts a short knockdown interval; afterwards a damped upright torque gradually recovers the whole character. This is a whole-body fall/recovery system. It is not a full articulated ragdoll with independent joint constraints or a dedicated hit-reaction animation clip.
+The bundled pedestrian uses a dynamic capsule collider with continuous collision detection and angular impulses from off-centre car contacts. Impact magnitude and push direction determine the knockdown angular impulse and recovery delay; light glancing hits create a smaller stumble while high-speed hits cause a stronger fall. Afterwards a damped upright torque gradually recovers the whole character. This is a whole-body fall/recovery system. It is not a full articulated ragdoll with independent joint constraints or a dedicated hit-reaction animation clip.
 
 ## Dynamic reflection probe
 
