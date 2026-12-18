@@ -857,31 +857,90 @@ void testSixOffroadMapAssets() {
 }
 
 
-void testOpenWorldCityAsset() {
+void testBundledCityModelAsset() {
 #ifdef KIX_SOURCE_DIR
-    const std::filesystem::path cityPath=std::filesystem::path(KIX_SOURCE_DIR)/
-        "app"/"src"/"main"/"assets"/"city.lua";
-    std::ifstream input(cityPath,std::ios::binary);CHECK(input.good());if(!input.good())return;
+    const std::filesystem::path root=KIX_SOURCE_DIR;
+    const std::filesystem::path scenePath=root/"app"/"src"/"main"/"assets"/"scene.lua";
+    const std::filesystem::path modelPath=root/"bomb"/"ccity_building_set_1"/"scene.gltf";
+    CHECK(std::filesystem::is_regular_file(scenePath));
+    CHECK(std::filesystem::is_regular_file(modelPath));
+    CHECK(std::filesystem::is_regular_file(modelPath.parent_path()/"scene.bin"));
+    std::ifstream input(scenePath,std::ios::binary);
+    CHECK(input.good());if(!input.good())return;
     std::ostringstream source;source<<input.rdbuf();
     kix::LuaRuntime lua;kix::SceneDocument scene;std::string error;
     const bool loaded=lua.loadScene(source.str(),scene,&error);
     CHECK(loaded);
-    if(!loaded){std::cerr<<"City Lua error: "<<error<<"\n";return;}
-    const auto vehicles=std::count_if(scene.objects.begin(),scene.objects.end(),
+    if(!loaded){std::cerr<<"Default city scene Lua error: "<<error<<'\\n';return;}
+    CHECK(scene.name=="Kix Metro City Model");
+    const auto city=std::find_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.modelPath=="bomb/ccity_building_set_1/scene.gltf";});
+    const auto player=std::find_if(scene.objects.begin(),scene.objects.end(),
         [](const kix::SceneObjectSpec& o){return o.vehicleEnabled;});
-    const auto traffic=std::count_if(scene.objects.begin(),scene.objects.end(),
-        [](const kix::SceneObjectSpec& o){return o.name.rfind("CITY TRAFFIC BODY ",0)==0;});
-    const auto buildings=std::count_if(scene.objects.begin(),scene.objects.end(),
-        [](const kix::SceneObjectSpec& o){return o.name.find("BUILDING")!=std::string::npos&&o.collisionEnabled;});
-    const auto roads=std::count_if(scene.objects.begin(),scene.objects.end(),
-        [](const kix::SceneObjectSpec& o){return o.name.find("ROAD")!=std::string::npos||
-            o.name.find("AVENUE")!=std::string::npos||o.name.find("BOULEVARD")!=std::string::npos||
-            o.name.find("RAMP")!=std::string::npos||o.name.find("CURVE")!=std::string::npos||
-            o.name.find("CONNECTOR")!=std::string::npos||o.name.find("MEDIAN")!=std::string::npos;});
-    const auto raised=std::count_if(scene.objects.begin(),scene.objects.end(),
-        [](const kix::SceneObjectSpec& o){return o.collisionEnabled&&o.rigidBody.type==kix::RigidBodyType::Static&&o.position.y>1.0f;});
-    CHECK(scene.name=="Kix Metro City");CHECK(vehicles==1);CHECK(traffic==10);
-    CHECK(buildings>=32);CHECK(roads>=15);CHECK(raised>=8);CHECK(scene.objects.size()>100);
+    CHECK(city!=scene.objects.end());CHECK(player!=scene.objects.end());
+    if(city==scene.objects.end()||player==scene.objects.end())return;
+    CHECK(city->collisionEnabled);
+    CHECK(city->rigidBody.type==kix::RigidBodyType::Static);
+    CHECK(city->rigidBody.shape==kix::CollisionShape::TriangleMesh);
+    CHECK(near(city->scale.x,0.01f)&&near(city->scale.y,0.01f)&&near(city->scale.z,0.01f));
+
+    kix::ImportedModel model;
+    const bool imported=kix::ModelImporter::loadGLTF(modelPath.string(),model,&error);
+    CHECK(imported);
+    if(!imported){std::cerr<<"City model import error: "<<error<<'\\n';return;}
+    CHECK(model.nodes.size()>1000U);
+    CHECK(!model.primitives.empty());
+    CHECK(model.materials.size()>=10U);
+    CHECK(model.images.size()>=8U);
+
+    std::size_t vertices=0,indices=0;
+    for(const auto& primitive:model.primitives) {
+        vertices+=primitive.mesh.vertices.size();
+        indices+=primitive.mesh.indices.size();
+    }
+    CHECK(vertices>1000U&&vertices<1000000U);
+    CHECK(indices>=3000U&&indices/3U<300000U);
+
+    // Mirror the Android static-city collider cooking path, including glTF node transforms.
+    std::vector<kix::Matrix4> nodeWorld(model.nodes.size(),kix::Matrix4::identity());
+    std::vector<unsigned char> visited(model.nodes.size(),0U);
+    std::function<void(std::size_t)> visit=[&](std::size_t index) {
+        if(index>=model.nodes.size()||visited[index]==2U)return;
+        if(visited[index]==1U)return;
+        visited[index]=1U;
+        const auto& node=model.nodes[index];
+        if(node.parentIndex>=0&&static_cast<std::size_t>(node.parentIndex)<model.nodes.size()) {
+            const std::size_t parent=static_cast<std::size_t>(node.parentIndex);
+            visit(parent);
+            nodeWorld[index]=nodeWorld[parent]*node.matrix;
+        } else nodeWorld[index]=node.matrix;
+        visited[index]=2U;
+    };
+    for(std::size_t i=0;i<model.nodes.size();++i)visit(i);
+    kix::Mesh combined;
+    for(const auto& primitive:model.primitives) {
+        if(primitive.skinIndex>=0)continue;
+        CHECK(combined.vertices.size()+primitive.mesh.vertices.size()<=1000000U);
+        if(combined.vertices.size()+primitive.mesh.vertices.size()>1000000U)break;
+        const auto base=static_cast<std::uint32_t>(combined.vertices.size());
+        const kix::Matrix4 nodeTransform=primitive.nodeIndex>=0&&
+            static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()?
+            nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:kix::Matrix4::identity();
+        for(const auto& sourceVertex:primitive.mesh.vertices) {
+            kix::Vertex vertex=sourceVertex;
+            vertex.position=nodeTransform.transformPoint(sourceVertex.position);
+            combined.vertices.push_back(vertex);
+        }
+        for(std::uint32_t index:primitive.mesh.indices)combined.indices.push_back(base+index);
+    }
+    CHECK(combined.valid());
+    CHECK(combined.indices.size()/3U>5000U&&combined.indices.size()/3U<300000U);
+    const auto cityCollider=kix::PhysicsWorld::buildTriangleMesh(combined);
+    CHECK(cityCollider!=nullptr);
+    if(cityCollider) {
+        CHECK(!cityCollider->bvh.empty());
+        CHECK(cityCollider->indices.size()==combined.indices.size());
+    }
 #endif
 }
 
@@ -905,7 +964,7 @@ int main() {
     testSkeletalAnimationPose();
     testTriangleCityCollisionAndCcd();
     testSixOffroadMapAssets();
-    testOpenWorldCityAsset();
+    testBundledCityModelAsset();
     testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";

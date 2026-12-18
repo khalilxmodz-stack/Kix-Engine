@@ -70,7 +70,7 @@ CI success is necessary but does not replace physical-device testing across the 
 
 ## Android vehicle test runtime
 
-The default Android scene loads the bundled city, BMW M3 Touring and pedestrian NPC. Press RUN to enter the driving view with left/right steering arrow buttons and separate ACCEL/BRAKE touch buttons. The controls support simultaneous multi-touch and use hold-to-accelerate/brake/steer; releasing a button immediately releases its input. No gameplay key-map system is used. The vehicle dynamics owns chassis integration while PhysicsWorld resolves contacts with city surfaces and other rigid bodies.
+The default Android scene loads the textured `bomb/ccity_building_set_1/scene.gltf` city as one static concave triangle-mesh collider, together with the procedural off-road truck. The city GLTF, `scene.bin`, and its textures are copied from the bundled model pack during the APK build. The old procedural city scene and its synthetic audio module have been removed. The app starts directly in the city driving view with left/right steering arrow buttons and separate ACCEL/BRAKE touch buttons. The controls support simultaneous multi-touch and use hold-to-accelerate/brake/steer; releasing a button immediately releases its input. No gameplay key-map system is used. The vehicle dynamics owns chassis integration while PhysicsWorld resolves contacts with city surfaces and other rigid bodies.
 
 The NPC uses a dynamic capsule collider and continuous collision detection. Impact strength and direction scale the stumble or knockdown angular impulse and recovery delay; after the impact hold interval, a damped upright recovery torque is applied. This is a whole-character physics knockdown, not an articulated per-joint ragdoll solver.
 
