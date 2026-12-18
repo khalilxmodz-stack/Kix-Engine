@@ -1138,7 +1138,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     state.linearVelocity=state.linearVelocity*std::exp(-0.045f*dt);
     state.angularVelocity=state.angularVelocity*std::exp((groundedCount>0?-0.16f:-0.28f)*dt);
     const float angularSpeed=state.angularVelocity.length();
-    if(angularSpeed>5.5f)state.angularVelocity*=5.5f/angularSpeed;
+    if(angularSpeed>5.5f)state.angularVelocity=state.angularVelocity*(5.5f/angularSpeed);
     const Vector3 previousPosition=body->position;
     body->rigidBody.angularVelocity=state.angularVelocity;
     body->position+=state.linearVelocity*dt;
