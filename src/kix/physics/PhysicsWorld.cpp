@@ -425,7 +425,11 @@ void resolve(SceneObjectSpec& a,SceneObjectSpec& b,Vector3& va,Vector3& vb,const
                         Vector3::dot(c.normal,Vector3::cross(invInertia(b,rbN),rb));
     const float denom=sum+angular;float jn=0;
     if(vn<0&&denom>eps){
-        const float e=std::min(std::clamp(a.rigidBody.restitution,0.0f,1.0f),std::clamp(b.rigidBody.restitution,0.0f,1.0f));
+        const bool vehicleImpact=a.vehicleEnabled||b.vehicleEnabled;
+        const float e=vehicleImpact
+            ?std::clamp(std::max(a.rigidBody.restitution,b.rigidBody.restitution),0.0f,0.48f)
+            :std::min(std::clamp(a.rigidBody.restitution,0.0f,1.0f),
+                      std::clamp(b.rigidBody.restitution,0.0f,1.0f));
         jn=-(1+e)*vn/denom;const Vector3 j=c.normal*jn;impulse(a,va,-j,ra);impulse(b,vb,j,rb);
         const Vector3 after=atPointVelocity(b,c.point,vb)-atPointVelocity(a,c.point,va);
         Vector3 tangent=after-c.normal*Vector3::dot(after,c.normal);const float tl=tangent.length();
@@ -572,7 +576,8 @@ void continuousCollisionMove(SceneDocument& scene,SceneObjectSpec& moving,const 
     if(!moving.collisionEnabled||!moving.rigidBody.continuousCollision||invMass(moving)<=0.0f)return;
     const Vector3 delta=end-start;
     const float travel=delta.length(),sweepRadius=bodySweepRadius(moving);
-    const float threshold=std::max(moving.rigidBody.ccdMotionThreshold,sweepRadius*0.30f);
+    const float threshold=std::max(moving.rigidBody.ccdMotionThreshold,
+                                   sweepRadius*(moving.vehicleEnabled?0.11f:0.30f));
     if(travel<threshold||sweepRadius<=0.0f)return;
     float earliest=1.0f;Vector3 hitOutward{};SceneObjectSpec* hitObject=nullptr;
     for(auto& target:scene.objects) {
@@ -911,6 +916,7 @@ VehicleDynamics::VehicleDynamics(VehicleConfig c) noexcept:config_(c){
     config_.springStrength=std::clamp(c.springStrength,5000.0f,100000.0f);
     config_.damperStrength=std::clamp(c.damperStrength,200.0f,18000.0f);
     config_.antiRollStrength=std::clamp(c.antiRollStrength,2000.0f,30000.0f);
+    config_.bumpStopStrength=std::clamp(c.bumpStopStrength,20000.0f,500000.0f);
     config_.uprightStrength=std::clamp(c.uprightStrength,1.0f,35.0f);
     config_.uprightDamping=std::clamp(c.uprightDamping,0.1f,18.0f);
     config_.maxBodyTiltDegrees=std::clamp(c.maxBodyTiltDegrees,12.0f,45.0f);
@@ -979,7 +985,16 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         state.suspensionVelocity[i]=rate;
         contactNormals[i]=grounded[i]?wheelHits[i].normal:chassisUp;
         if(!grounded[i])continue;
-        const float spring=std::max(0.0f,config_.springStrength*compress[i]+config_.damperStrength*rate);
+        const float travelSafe=std::max(suspensionTravel,0.08f);
+        const float compressionRatio=std::clamp(compress[i]/travelSafe,0.0f,1.0f);
+        const float progressiveSpring=1.0f+1.65f*compressionRatio*compressionRatio;
+        const float bumpRatio=std::max(0.0f,(compressionRatio-0.76f)/0.24f);
+        const float bumpStop=config_.bumpStopStrength*bumpRatio*bumpRatio*travelSafe*0.045f;
+        // Damping opposes suspension compression. A positive rate must resist,
+        // not add force to, the bump impact.
+        const float spring=std::clamp(
+            config_.springStrength*compress[i]*progressiveSpring-config_.damperStrength*rate+bumpStop,
+            0.0f,config_.mass*9.81f*3.2f);
         normalLoad[i]=spring;
         const Vector3 springForce=contactNormals[i]*spring;
         total+=springForce;
@@ -1024,11 +1039,12 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const Vector3 pointVelocity=state.linearVelocity+Vector3::cross(state.angularVelocity,arm);
         const float longitudinal=Vector3::dot(pointVelocity,forward[i]);
         const float lateral=Vector3::dot(pointVelocity,right[i]);
-        const bool driven=i>=2U;
-        float drive=driven?throttle*config_.engineForce*0.5f*driveFade:0.0f;
+        // Permanent four-wheel drive improves climbing and loose-surface traction.
+        const bool driven=true;
+        float drive=throttle*config_.engineForce*0.25f*driveFade;
         if(brake>0.0f||hand>0.0f) {
             const float amount=config_.brakeForce*brake*0.25f+
-                               (driven?config_.brakeForce*hand*0.45f:0.0f);
+                               (i>=2U?config_.brakeForce*hand*0.55f:0.0f);
             drive-=std::clamp(longitudinal*config_.mass*0.9f,-amount,amount);
         }
         float surfaceFriction=1.0f;

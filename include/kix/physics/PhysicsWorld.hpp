@@ -39,18 +39,18 @@ private:
     bool grounded_{false},jumpRequested_{false};
 };
 struct VehicleConfig {
-    float mass{1380},wheelRadius{0.34f},suspensionRestLength{0.34f},suspensionTravel{0.22f};
-    float springStrength{39000},damperStrength{5600},antiRollStrength{12500};
-    float tireFriction{1.10f},corneringStiffness{6.0f},engineForce{8200},brakeForce{13200};
-    float handbrakeGrip{0.28f},maxSteerRadians{0.46f},steeringResponse{7.2f};
-    float uprightStrength{9.5f},uprightDamping{4.2f},maxBodyTiltDegrees{28.0f};
-    float maxSpeed{38.0f},aerodynamicDrag{0.42f},rollingResistance{70.0f};
-    float downforceCoefficient{0.85f};
-    float raycastStartOffset{0.08f};
-    // First axle is the front (-Z); rear axle is driven (+Z).
+    float mass{1500},wheelRadius{0.40f},suspensionRestLength{0.36f},suspensionTravel{0.30f};
+    float springStrength{48000},damperStrength{8200},antiRollStrength{16000},bumpStopStrength{175000};
+    float tireFriction{1.24f},corneringStiffness{7.4f},engineForce{12500},brakeForce{19500};
+    float handbrakeGrip{0.24f},maxSteerRadians{0.50f},steeringResponse{8.5f};
+    float uprightStrength{8.8f},uprightDamping{4.8f},maxBodyTiltDegrees{32.0f};
+    float maxSpeed{42.0f},aerodynamicDrag{0.36f},rollingResistance{58.0f};
+    float downforceCoefficient{1.05f};
+    float raycastStartOffset{0.10f};
+    // Fallback wheel positions; imported car pivots override these at load time.
     std::array<Vector3,4> wheelOffsets{{
-        {-0.86f,-0.18f,-1.18f},{0.86f,-0.18f,-1.18f},
-        {-0.86f,-0.18f,1.18f},{0.86f,-0.18f,1.18f}}};
+        {-0.68f,-0.30f,-0.70f},{0.68f,-0.30f,-0.70f},
+        {-0.68f,-0.30f,0.70f},{0.68f,-0.30f,0.70f}}};
 };
 struct VehicleInput { float throttle{0},brake{0},steering{0},handbrake{0}; };
 struct VehicleState {
