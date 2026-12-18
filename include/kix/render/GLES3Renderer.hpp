@@ -21,7 +21,7 @@ public:
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
                       bool moveMode,bool running,bool colorPaletteMode,
-                      float joystickX,float joystickY,bool joystickActive,
+                      bool steerLeftPressed,bool steerRightPressed,
                       bool throttlePressed,bool brakePressed,
                       bool draggingPrimitive,int primitiveType,float pointerX,float pointerY);
     int editorActionAt(float x,float y) const noexcept;
