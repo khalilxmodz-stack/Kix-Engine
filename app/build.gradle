@@ -1,7 +1,7 @@
 plugins {
     id 'com.android.application'
 }
-def bundledModelZip = rootProject.file('kixEngine.zip')
+def bundledModelDirectory = rootProject.file('bomb')
 def generatedModelAssets = layout.buildDirectory.dir('generated/kix-model-assets')
 
 android {
@@ -47,23 +47,23 @@ android {
 // Extract the original model pack into APK assets at build time, avoiding duplicate
 // copies of all source textures and binary buffers in Git.
 tasks.register('prepareKixModelAssets') {
-    inputs.file(bundledModelZip)
+    inputs.dir(bundledModelDirectory)
     outputs.dir(generatedModelAssets)
     doLast {
-        if (!bundledModelZip.exists()) {
-            throw new GradleException("Required model pack not found: ${bundledModelZip}")
+        if (!bundledModelDirectory.isDirectory()) {
+            throw new GradleException("Required model directory not found: ${bundledModelDirectory}")
         }
         def outputDir = generatedModelAssets.get().asFile
         delete(outputDir)
-        outputDir.mkdirs()
+        def modelRoot = new File(outputDir, 'bomb')
+        modelRoot.mkdirs()
         copy {
-            from zipTree(bundledModelZip)
-            include 'kixEngine/2023_bmw_m3_touring/**'
-            include 'kixEngine/ccity_building_set_1/**'
-            include 'kixEngine/game_npc_character/**'
-            into outputDir
+            from bundledModelDirectory
+            include '2023_bmw_m3_touring/**'
+            include 'ccity_building_set_1/**'
+            include 'game_npc_character/**'
+            into modelRoot
         }
-        def modelRoot = new File(outputDir, 'kixEngine')
         def modelFiles = fileTree(modelRoot).files.sort { it.path }
         def manifest = new File(modelRoot, '.asset_manifest.txt')
         manifest.parentFile.mkdirs()
