@@ -40,9 +40,9 @@ private:
 };
 struct VehicleConfig {
     float mass{1380},wheelRadius{0.34f},suspensionRestLength{0.34f},suspensionTravel{0.22f};
-    float springStrength{35000},damperStrength{4700},antiRollStrength{9500};
-    float tireFriction{1.08f},corneringStiffness{5.8f},engineForce{8200},brakeForce{12500};
-    float handbrakeGrip{0.28f},maxSteerRadians{0.46f},steeringResponse{7.5f};
+    float springStrength{39000},damperStrength{5600},antiRollStrength{12500};
+    float tireFriction{1.10f},corneringStiffness{6.0f},engineForce{8200},brakeForce{13200};
+    float handbrakeGrip{0.28f},maxSteerRadians{0.46f},steeringResponse{7.2f};
     float uprightStrength{9.5f},uprightDamping{4.2f},maxBodyTiltDegrees{28.0f};
     float maxSpeed{38.0f},aerodynamicDrag{0.42f},rollingResistance{70.0f};
     float downforceCoefficient{0.85f};

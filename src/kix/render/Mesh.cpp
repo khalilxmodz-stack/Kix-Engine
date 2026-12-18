@@ -58,4 +58,38 @@ Mesh MeshFactory::cylinder(unsigned int segments){
     for(unsigned int i=0;i<segments;++i){const std::uint32_t n=(i+1U)%segments;m.indices.insert(m.indices.end(),{tc,tr+n,tr+i,bc,br+i,br+n});}
     return m;
 }
+Mesh MeshFactory::cone(unsigned int segments){
+    segments=std::clamp(segments,3U,64U);
+    Mesh m;
+    m.vertices.reserve(static_cast<std::size_t>(segments)*3U+1U);
+    m.indices.reserve(static_cast<std::size_t>(segments)*6U);
+    const Vector3 apex{0.0f,1.0f,0.0f};
+    for(unsigned int i=0;i<segments;++i) {
+        const float a0=2.0f*pi*static_cast<float>(i)/static_cast<float>(segments);
+        const float a1=2.0f*pi*static_cast<float>(i+1U)/static_cast<float>(segments);
+        const Vector3 p0{std::cos(a0),-1.0f,std::sin(a0)};
+        const Vector3 p1{std::cos(a1),-1.0f,std::sin(a1)};
+        const Vector3 normal=Vector3::cross(apex-p0,p1-p0).normalized();
+        const std::uint32_t base=static_cast<std::uint32_t>(m.vertices.size());
+        const float u0=static_cast<float>(i)/static_cast<float>(segments);
+        const float u1=static_cast<float>(i+1U)/static_cast<float>(segments);
+        m.vertices.push_back({p0,normal,u0,0.0f});
+        m.vertices.push_back({apex,normal,(u0+u1)*0.5f,1.0f});
+        m.vertices.push_back({p1,normal,u1,0.0f});
+        m.indices.insert(m.indices.end(),{base,base+1U,base+2U});
+    }
+    const std::uint32_t center=static_cast<std::uint32_t>(m.vertices.size());
+    m.vertices.push_back({{0.0f,-1.0f,0.0f},{0.0f,-1.0f,0.0f},0.5f,0.5f});
+    const std::uint32_t ring=static_cast<std::uint32_t>(m.vertices.size());
+    for(unsigned int i=0;i<segments;++i) {
+        const float angle=2.0f*pi*static_cast<float>(i)/static_cast<float>(segments);
+        m.vertices.push_back({{std::cos(angle),-1.0f,std::sin(angle)},{0.0f,-1.0f,0.0f},
+                              0.5f+0.5f*std::cos(angle),0.5f+0.5f*std::sin(angle)});
+    }
+    for(unsigned int i=0;i<segments;++i) {
+        const std::uint32_t next=(i+1U)%segments;
+        m.indices.insert(m.indices.end(),{center,ring+next,ring+i});
+    }
+    return m;
+}
 } // namespace kix

@@ -338,6 +338,20 @@ void testModelImporters() {
     CHECK(kix::ModelImporter::loadImage(pngPath.string(),decoded,&error));
     CHECK(decoded.width==1&&decoded.height==1);
     CHECK(decoded.rgba.size()==4U);
+
+    // Verify the bundled BMW no longer expands into thousands of GPU-sized submeshes.
+    const std::filesystem::path bundledCar("../bomb/2023_bmw_m3_touring/scene.gltf");
+    if(std::filesystem::is_regular_file(bundledCar)) {
+        kix::ImportedModel car;
+        const bool carLoaded=kix::ModelImporter::load(bundledCar.string(),car,&error);
+        CHECK(carLoaded);
+        if(carLoaded) {
+            CHECK(car.primitives.size()<=64U);
+            CHECK(car.primitives.size()<1287U);
+            CHECK(car.images.size()==32U);
+            CHECK(car.materials.size()>=10U);
+        }
+    }
     std::filesystem::remove_all(directory);
 }
 

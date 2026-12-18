@@ -71,12 +71,13 @@ bool readObjectId(lua_State* L,int table,const char* key,SceneObjectId& value,bo
 }
 const char* typeName(PrimitiveType type) {
     switch(type){case PrimitiveType::Sphere:return "sphere";case PrimitiveType::Plane:return "plane";
-        case PrimitiveType::Cylinder:return "cylinder";default:return "cube";}
+        case PrimitiveType::Cylinder:return "cylinder";case PrimitiveType::Cone:return "cone";default:return "cube";}
 }
 PrimitiveType parseType(const std::string& name) {
     if(name=="sphere")return PrimitiveType::Sphere;
     if(name=="plane")return PrimitiveType::Plane;
     if(name=="cylinder")return PrimitiveType::Cylinder;
+    if(name=="cone")return PrimitiveType::Cone;
     return PrimitiveType::Cube;
 }
 const char* bodyTypeName(RigidBodyType type) {

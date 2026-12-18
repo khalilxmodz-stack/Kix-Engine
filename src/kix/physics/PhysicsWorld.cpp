@@ -25,8 +25,13 @@ bool plane(const SceneObjectSpec& o) noexcept {
     return o.rigidBody.shape==CollisionShape::Plane||o.type==PrimitiveType::Plane;
 }
 Vector3 half(const SceneObjectSpec& o) noexcept {
-    if(o.colliderHalfExtents.x>0.0f&&o.colliderHalfExtents.y>0.0f&&o.colliderHalfExtents.z>0.0f)
+    if(o.colliderHalfExtents.x>0.0f&&o.colliderHalfExtents.y>0.0f&&o.colliderHalfExtents.z>0.0f) {
+        if(o.vehicleEnabled)
+            return {o.colliderHalfExtents.x*std::abs(o.scale.x),
+                    o.colliderHalfExtents.y*std::abs(o.scale.y),
+                    o.colliderHalfExtents.z*std::abs(o.scale.z)};
         return {o.colliderHalfExtents.x,o.colliderHalfExtents.y,o.colliderHalfExtents.z};
+    }
     return {std::max(0.01f,std::abs(o.scale.x)),std::max(0.01f,std::abs(o.scale.y)),
             std::max(0.01f,std::abs(o.scale.z))};
 }
@@ -938,6 +943,13 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float targetSteering=steer*config_.maxSteerRadians*steeringFade;
     state.steeringAngle+=(targetSteering-state.steeringAngle)*
         (1.0f-std::exp(-config_.steeringResponse*dt));
+    const Vector3 bodyScale{std::clamp(std::abs(body->scale.x),0.25f,3.0f),
+                            std::clamp(std::abs(body->scale.y),0.25f,3.0f),
+                            std::clamp(std::abs(body->scale.z),0.25f,3.0f)};
+    const float wheelRadius=config_.wheelRadius*bodyScale.y;
+    const float suspensionRest=config_.suspensionRestLength*bodyScale.y;
+    const float suspensionTravel=config_.suspensionTravel*bodyScale.y;
+    const float rayStart=config_.raycastStartOffset*bodyScale.y;
     const Vector3 rayDirection=-chassisUp;
     Vector3 total{0,-9.81f*config_.mass,0},torque{};
     std::array<float,4> compress{},normalLoad{};
@@ -945,16 +957,18 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     std::array<RaycastHit,4> wheelHits{};
     std::array<bool,4> grounded{};
     for(std::size_t i=0;i<4;++i) {
-        arms[i]=q.rotate(config_.wheelOffsets[i]);
-        const Vector3 wheelOrigin=body->position+arms[i]+chassisUp*config_.raycastStartOffset;
-        const float rayLength=config_.raycastStartOffset+config_.wheelRadius+
-                              config_.suspensionRestLength+config_.suspensionTravel;
+        const Vector3 localWheelOffset{config_.wheelOffsets[i].x*bodyScale.x,
+                                       config_.wheelOffsets[i].y*bodyScale.y,
+                                       config_.wheelOffsets[i].z*bodyScale.z};
+        arms[i]=q.rotate(localWheelOffset);
+        const Vector3 wheelOrigin=body->position+arms[i]+chassisUp*rayStart;
+        const float rayLength=rayStart+wheelRadius+suspensionRest+suspensionTravel;
         grounded[i]=PhysicsWorld::raycastStatic(scene,wheelOrigin,rayDirection,rayLength,
                                                 wheelHits[i],groundY);
-        float suspensionDistance=config_.suspensionRestLength+config_.suspensionTravel;
-        if(grounded[i])suspensionDistance=wheelHits[i].distance-config_.raycastStartOffset-config_.wheelRadius;
-        compress[i]=grounded[i]?std::clamp(config_.suspensionRestLength-suspensionDistance,
-                                           0.0f,config_.suspensionTravel):0.0f;
+        float suspensionDistance=suspensionRest+suspensionTravel;
+        if(grounded[i])suspensionDistance=wheelHits[i].distance-rayStart-wheelRadius;
+        compress[i]=grounded[i]?std::clamp(suspensionRest-suspensionDistance,
+                                           0.0f,suspensionTravel):0.0f;
         const float rate=state.suspensionInitialized?
             (compress[i]-state.suspensionLength[i])/std::max(dt,1.0e-4f):0.0f;
         state.suspensionLength[i]=compress[i];
@@ -1029,7 +1043,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         torque+=Vector3::cross(arm,force);
     }
     state.linearVelocity+=total*(dt/config_.mass);
-    state.angularVelocity+=torque*(dt/(config_.mass*0.72f));
+    state.angularVelocity+=invInertia(*body,torque)*dt;
 
     // Four-wheel support alignment and a damped upright spring prevent steering
     // impulses from rolling the chassis over on flat or mildly banked test roads.

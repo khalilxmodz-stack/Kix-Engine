@@ -36,6 +36,43 @@ local function marking(name, x, y, z, sx, sy, sz, r, g, b)
   }
 end
 
+local function mountain(name, x, height, z, radius, depth, r, g, b)
+  return {
+    type = "cone",
+    name = name,
+    position = {x=x, y=height, z=z},
+    scale = {x=radius, y=height, z=depth or radius},
+    color = {x=r, y=g, z=b},
+    roughness = 0.98,
+    metallic = 0.0,
+    collision = true,
+    body = {
+      type = "static", shape = "box", friction = 0.92,
+      restitution = 0.0, linear_damping = 0.0,
+      angular_damping = 0.0, use_gravity = false
+    }
+  }
+end
+
+local function rock(name, x, z, sx, sy, sz, r, g, b)
+  return {
+    type = "cone",
+    name = name,
+    position = {x=x, y=sy, z=z},
+    scale = {x=sx, y=sy, z=sz},
+    rotation = {x=0.0, y=17.0, z=4.0},
+    color = {x=r, y=g, z=b},
+    roughness = 0.99,
+    metallic = 0.0,
+    collision = true,
+    body = {
+      type = "static", shape = "box", friction = 0.86,
+      restitution = 0.0, linear_damping = 0.0,
+      angular_damping = 0.0, use_gravity = false
+    }
+  }
+end
+
 scene = {
   name = "Kix Vehicle Test Track",
   skybox = true,
@@ -102,7 +139,34 @@ scene = {
 
     -- Drift/skid pad and a visibly banked corner.
     road("DRIFT PAD - LOW GRIP", 20.0, -0.08, -91.0, 30.0, 0.16, 30.0, 0, 0, 0, 0.48, 0.28, 0.31, 0.34),
-    road("BANKED CORNER", -24.0, -0.08, -91.0, 16.0, 0.16, 30.0, 0, -22, 10, 0.95, 0.22, 0.25, 0.28)
+    road("BANKED CORNER", -24.0, -0.08, -91.0, 16.0, 0.16, 30.0, 0, -22, 10, 0.95, 0.22, 0.25, 0.28),
+
+    -- Separate off-road route: ruts, angled rock shelves, mud and a rough hill climb.
+    road("ROCKY TRAIL - GRAVEL", -62.0, -0.08, -26.0, 13.0, 0.16, 44.0, 0, 0, 0, 0.58, 0.39, 0.33, 0.25),
+    road("ROCKY TRAIL - LEFT RUT", -64.0, -0.015, -69.0, 5.2, 0.20, 30.0, 3.5, 0, 2.0, 0.52, 0.48, 0.40, 0.29),
+    road("ROCKY TRAIL - RIGHT RUT", -59.0, 0.045, -69.0, 5.2, 0.25, 30.0, -4.0, 0, -3.0, 0.52, 0.45, 0.37, 0.27),
+    road("BROKEN STONE SHELF", -62.0, 0.13, -105.0, 17.0, 0.26, 22.0, 7.0, 0, -3.0, 0.72, 0.37, 0.36, 0.34),
+    road("MUD PIT EXIT", -62.0, -0.08, -130.0, 22.0, 0.16, 24.0, 0, 0, 0, 0.36, 0.25, 0.22, 0.17),
+    road("HILL CLIMB LOWER", -62.0, 0.45, -151.0, 16.0, 0.20, 22.0, 8.0, 0, 0, 0.74, 0.34, 0.33, 0.29),
+    road("HILL CLIMB UPPER", -62.0, 2.65, -174.0, 16.0, 0.20, 22.0, 10.0, 0, 0, 0.70, 0.31, 0.31, 0.28),
+    road("HILL TOP TURNOUT", -62.0, 4.7, -193.0, 24.0, 0.18, 19.0, 0, 0, 0, 0.80, 0.32, 0.33, 0.31),
+
+    -- Tall low-poly peaks frame the test facility without obstructing the marked roads.
+    mountain("NORTH WEST PEAK", -111.0, 25.0, -38.0, 25.0, 28.0, 0.25, 0.29, 0.31),
+    mountain("NORTH RIDGE", -124.0, 34.0, -93.0, 30.0, 24.0, 0.29, 0.32, 0.34),
+    mountain("WEST SPIRE", -110.0, 20.0, -154.0, 20.0, 26.0, 0.31, 0.33, 0.34),
+    mountain("EAST NORTH PEAK", 110.0, 30.0, -42.0, 26.0, 28.0, 0.27, 0.31, 0.33),
+    mountain("EAST RIDGE", 124.0, 36.0, -105.0, 31.0, 25.0, 0.30, 0.33, 0.35),
+    mountain("EAST SOUTH PEAK", 110.0, 23.0, -169.0, 22.0, 28.0, 0.26, 0.30, 0.32),
+
+    -- Physical rocks create a slalom through the rough trail, not on the asphalt lanes.
+    rock("TRAIL ROCK 01", -68.0, -45.0, 1.5, 1.0, 1.4, 0.36, 0.34, 0.30),
+    rock("TRAIL ROCK 02", -57.0, -55.0, 1.8, 1.2, 1.6, 0.42, 0.38, 0.32),
+    rock("TRAIL ROCK 03", -67.0, -66.0, 1.4, 0.9, 1.3, 0.33, 0.31, 0.29),
+    rock("TRAIL ROCK 04", -56.0, -79.0, 1.7, 1.1, 1.5, 0.40, 0.36, 0.31),
+    rock("TRAIL ROCK 05", -69.0, -91.0, 1.9, 1.3, 1.7, 0.38, 0.35, 0.32),
+    rock("TRAIL ROCK 06", -56.0, -105.0, 1.5, 1.0, 1.5, 0.34, 0.32, 0.29),
+    rock("TRAIL ROCK 07", -68.0, -119.0, 1.8, 1.2, 1.6, 0.41, 0.37, 0.33)
   }
 }
 

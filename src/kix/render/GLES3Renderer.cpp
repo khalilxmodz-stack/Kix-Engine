@@ -355,18 +355,28 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         return false;
     }
     GpuModel candidate;
-    candidate.textures.reserve(model.images.size());
-    for(const ImportedImage& image:model.images) {
+    candidate.textures.assign(model.images.size(),0U);
+    std::vector<bool> usedImages(model.images.size(),false);
+    for(const ImportedMaterial& material:model.materials) {
+        if(material.baseColorImage>=0&&
+           static_cast<std::size_t>(material.baseColorImage)<usedImages.size())
+            usedImages[static_cast<std::size_t>(material.baseColorImage)]=true;
+    }
+
+    // Only upload images actually used by base-colour materials. A glTF can carry
+    // many normal/roughness maps that this renderer does not sample yet.
+    for(std::size_t imageIndex=0;imageIndex<model.images.size();++imageIndex) {
+        if(!usedImages[imageIndex])continue;
+        const ImportedImage& image=model.images[imageIndex];
         if(image.width<=0||image.height<=0||
-           image.rgba.size()!=static_cast<std::size_t>(image.width)*static_cast<std::size_t>(image.height)*4U) {
-            candidate.textures.push_back(0);
-            continue;
-        }
+           image.rgba.size()!=static_cast<std::size_t>(image.width)*
+                              static_cast<std::size_t>(image.height)*4U)continue;
         GLuint texture=0;
         glGenTextures(1,&texture);
         glBindTexture(GL_TEXTURE_2D,texture);
         glPixelStorei(GL_UNPACK_ALIGNMENT,1);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,image.width,image.height,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,image.width,image.height,0,
+                     GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
@@ -375,21 +385,23 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         const GLenum textureError=glGetError();
         if(!texture||textureError!=GL_NO_ERROR) {
             if(texture)glDeleteTextures(1,&texture);
-            for(auto id:candidate.textures)if(id)glDeleteTextures(1,&id);
-            if(error)*error="Could not upload imported PNG/JPEG texture";
-            return false;
+            // A failed optional texture must not make the whole car disappear.
+            glBindTexture(GL_TEXTURE_2D,0);
+            continue;
         }
-        candidate.textures.push_back(texture);
+        candidate.textures[imageIndex]=texture;
     }
     glPixelStorei(GL_UNPACK_ALIGNMENT,4);
     candidate.primitives.reserve(model.primitives.size());
-    for(const ImportedPrimitive& primitive:model.primitives) {
+    std::size_t skippedPrimitives=0;
+    for(std::size_t i=0;i<model.primitives.size();++i) {
+        const ImportedPrimitive& primitive=model.primitives[i];
         GpuModelPrimitive gpu;
         if(!uploadMesh(gpu.mesh,primitive.mesh)) {
-            for(auto& item:candidate.primitives)shutdownMesh(item.mesh);
-            for(auto id:candidate.textures)if(id)glDeleteTextures(1,&id);
-            if(error)*error="Could not upload imported model mesh";
-            return false;
+            shutdownMesh(gpu.mesh);
+            ++skippedPrimitives;
+            while(glGetError()!=GL_NO_ERROR) {}
+            continue;
         }
         if(primitive.materialIndex<model.materials.size()) {
             const auto& material=model.materials[primitive.materialIndex];
@@ -398,20 +410,28 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
                static_cast<std::size_t>(material.baseColorImage)<candidate.textures.size())
                 gpu.textureIndex=material.baseColorImage;
         }
+        gpu.nodeIndex=primitive.nodeIndex;
+        gpu.skinIndex=primitive.skinIndex;
         candidate.primitives.push_back(std::move(gpu));
     }
+    if(candidate.primitives.empty()) {
+        for(auto id:candidate.textures)if(id)glDeleteTextures(1,&id);
+        if(error)*error="Every imported mesh failed to upload to OpenGL";
+        return false;
+    }
+    candidate.rig.nodes=model.nodes;
+    candidate.rig.skins=model.skins;
+    candidate.rig.animations=model.animations;
+    const std::size_t uploadedImages=static_cast<std::size_t>(std::count_if(
+        candidate.textures.begin(),candidate.textures.end(),[](GLuint texture){return texture!=0U;}));
+    std::fprintf(stderr,"KIX_GPU_MODEL_READY: name=%s primitives=%zu/%zu textures=%zu/%zu skipped=%zu\\n",
+                 name.c_str(),candidate.primitives.size(),model.primitives.size(),
+                 uploadedImages,model.images.size(),skippedPrimitives);
     const auto old=models_.find(name);
     if(old!=models_.end()) {
         for(auto& primitive:old->second.primitives)shutdownMesh(primitive.mesh);
         for(auto id:old->second.textures)if(id)glDeleteTextures(1,&id);
         models_.erase(old);
-    }
-    candidate.rig.nodes=model.nodes;
-    candidate.rig.skins=model.skins;
-    candidate.rig.animations=model.animations;
-    for(std::size_t i=0;i<model.primitives.size();++i) {
-        candidate.primitives[i].nodeIndex=model.primitives[i].nodeIndex;
-        candidate.primitives[i].skinIndex=model.primitives[i].skinIndex;
     }
     models_.emplace(name,std::move(candidate));
     if(error)error->clear();
@@ -904,15 +924,38 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                 drawPart(primitive.mesh,primitive.material,texture,model,mvp,palette);
             }
         } else {
-            const Matrix4 mvp=projection_*view*objectModel;
-            const std::size_t i=static_cast<std::size_t>(object.type);
-            if(i>=meshes_.size())continue;
-            GLuint texture=0;
-            if(!object.textureName.empty()) {
-                const auto found=textures_.find(object.textureName);
-                if(found!=textures_.end())texture=found->second;
+            if(object.vehicleEnabled) {
+                Material paint;paint.baseColor={0.12f,0.30f,0.52f};paint.roughness=0.24f;paint.metallic=0.58f;
+                Material glass;glass.baseColor={0.035f,0.075f,0.11f};glass.roughness=0.12f;glass.metallic=0.30f;
+                Material rubber;rubber.baseColor={0.018f,0.022f,0.028f};rubber.roughness=0.96f;rubber.metallic=0.0f;
+                const auto drawFallbackPart=[&](std::size_t meshIndex,const Material& material,
+                                                const Vector3& position,const Vector3& scale,
+                                                const Quaternion& rotation=Quaternion{}) {
+                    if(meshIndex>=meshes_.size())return;
+                    const Matrix4 model=objectModel*Matrix4::translation(position)*
+                                        Matrix4::rotation(rotation)*Matrix4::scaling(scale);
+                    drawPart(meshes_[meshIndex],material,0,model,projection_*view*model,nullptr);
+                };
+                // Body, roof, bonnet, rear and four visible wheels.
+                drawFallbackPart(0,paint,{0.0f,0.48f,0.0f},{0.96f,0.34f,2.12f});
+                drawFallbackPart(0,paint,{0.0f,0.92f,-0.18f},{0.78f,0.43f,1.02f});
+                drawFallbackPart(0,paint,{0.0f,0.62f,-1.48f},{0.91f,0.17f,0.58f});
+                drawFallbackPart(0,paint,{0.0f,0.55f,1.88f},{0.90f,0.18f,0.36f});
+                const Quaternion wheelRotation=Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f});
+                for(float xSide:{-0.93f,0.93f})for(float zSide:{-1.35f,1.35f})
+                    drawFallbackPart(3,rubber,{xSide,0.31f,zSide},{0.34f,0.34f,0.17f},wheelRotation);
+                drawFallbackPart(0,glass,{0.0f,0.92f,-0.12f},{0.72f,0.025f,0.88f});
+            } else {
+                const Matrix4 mvp=projection_*view*objectModel;
+                const std::size_t i=static_cast<std::size_t>(object.type);
+                if(i>=meshes_.size())continue;
+                GLuint texture=0;
+                if(!object.textureName.empty()) {
+                    const auto found=textures_.find(object.textureName);
+                    if(found!=textures_.end())texture=found->second;
+                }
+                drawPart(meshes_[i],object.material,texture,objectModel,mvp,nullptr);
             }
-            drawPart(meshes_[i],object.material,texture,objectModel,mvp,nullptr);
         }
     }
     glBindVertexArray(0);glUseProgram(0);glActiveTexture(GL_TEXTURE0);glViewport(0,0,width_,height_);
@@ -1042,6 +1085,7 @@ int GLES3Renderer::runControlAt(float x,float y) const noexcept {
         const float dx=x-cx,dy=y-cy;
         return dx*dx+dy*dy<=r*r*1.45f;
     };
+    if(y>=52.0f&&y<=104.0f&&x>=58.0f&&x<=width-48.0f)return 4;
     if(inside(brakeX,radius))return 0;
     if(inside(gasX,radius))return 1;
     if(inside(leftX,steerRadius))return 2;
@@ -1053,7 +1097,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
                                  bool moveMode,bool running,bool colorPaletteMode,
                                  bool steerLeftPressed,bool steerRightPressed,
                                  bool throttlePressed,bool brakePressed,
-                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps) {
+                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale) {
     if(!uiProgram_||!uiVertexArray_) return;
     if(running) {
         std::vector<UiVertex> controls;
@@ -1064,6 +1108,17 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         char fpsLabel[24]{};
         std::snprintf(fpsLabel,sizeof(fpsLabel),"FPS %.0f",static_cast<double>(std::max(0.0f,fps)));
         addText(controls,fpsLabel,112.0f,19.0f,1.0f,0.45f,0.92f,0.66f,width_,height_);
+        const float sliderLeft=62.0f,sliderRight=std::max(sliderLeft+20.0f,w-72.0f);
+        const float sliderT=std::clamp((carScale-0.65f)/0.95f,0.0f,1.0f);
+        const float sliderY=78.0f,sliderWidth=sliderRight-sliderLeft;
+        addText(controls,"SIZE",14.0f,75.0f,0.85f,0.86f,0.91f,1.0f,width_,height_);
+        addRect(controls,sliderLeft,sliderY-3.0f,sliderWidth,6.0f,0.20f,0.25f,0.31f,0.94f,width_,height_);
+        addRect(controls,sliderLeft,sliderY-3.0f,sliderWidth*sliderT,6.0f,0.16f,0.66f,0.92f,0.98f,width_,height_);
+        addCircle(controls,sliderLeft+sliderWidth*sliderT,sliderY,9.0f,0.92f,0.96f,1.0f,1.0f,width_,height_);
+        char sizeLabel[20]{};
+        std::snprintf(sizeLabel,sizeof(sizeLabel),"%.2fX",static_cast<double>(carScale));
+        addText(controls,sizeLabel,std::max(sliderLeft+sliderWidth-34.0f,sliderLeft),96.0f,0.72f,
+                0.72f,0.88f,1.0f,width_,height_);
         addRect(controls,w-86.0f,6.0f,78.0f,36.0f,0.52f,0.13f,0.11f,0.96f,width_,height_);
         addText(controls,"STOP",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
         const float cy=h-100.0f;

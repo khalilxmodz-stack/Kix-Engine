@@ -57,6 +57,7 @@ struct AppState {
     int steerRightPointerId{-1};
     int throttlePointerId{-1};
     int brakePointerId{-1};
+    int carScalePointerId{-1};
     bool steerLeftPressed{false};
     bool steerRightPressed{false};
     bool throttlePressed{false};
@@ -126,6 +127,22 @@ bool saveScene(const AppState& state) {
 void updateSteeringInput(AppState& state) noexcept {
     state.steeringInput=(state.steerRightPressed?1.0f:0.0f)-
                         (state.steerLeftPressed?1.0f:0.0f);
+}
+float currentVehicleScale(const AppState& state) noexcept {
+    for(const auto& object:state.scene.objects)
+        if(object.vehicleEnabled)return std::clamp(object.scale.x,0.65f,1.60f);
+    return 1.0f;
+}
+void updateVehicleScaleFromTouch(AppState& state,float x,float screenWidth) noexcept {
+    const float left=62.0f,right=std::max(left+20.0f,screenWidth-72.0f);
+    const float t=std::clamp((x-left)/(right-left),0.0f,1.0f);
+    const float scale=0.65f+t*0.95f;
+    bool changed=false;
+    for(auto& object:state.scene.objects)if(object.vehicleEnabled) {
+        object.scale={scale,scale,scale};
+        changed=true;
+    }
+    if(changed)state.vehicleState.suspensionInitialized=false;
 }
 
 bool copyBundledAssetTree(AAssetManager* manager,const std::string& assetDirectory,
@@ -326,10 +343,15 @@ void loadSceneModels(android_app* app,AppState& state) {
         std::string error;
         if(!kix::ModelImporter::load(filePath,model,&error)) {
             KIX_LOGE("MODEL_IMPORT_FAILED (%s): %s",filePath.c_str(),error.c_str());
+            if(object.vehicleEnabled)KIX_LOGW("KIX_VEHICLE_FALLBACK_ACTIVE: procedural car replaces missing import");
             continue;
         }
+        if(object.vehicleEnabled)
+            KIX_LOGI("KIX_VEHICLE_IMPORT_STATS: primitives=%zu images=%zu",
+                     model.primitives.size(),model.images.size());
         if(!state.renderer.loadModel(object.modelPath,model,&error)) {
             KIX_LOGE("MODEL_UPLOAD_FAILED (%s): %s",filePath.c_str(),error.c_str());
+            if(object.vehicleEnabled)KIX_LOGW("KIX_VEHICLE_FALLBACK_ACTIVE: procedural car replaces failed GPU upload");
             continue;
         }
         if(object.collisionEnabled&&object.rigidBody.type==kix::RigidBodyType::Static&&
@@ -518,7 +540,7 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
         state.steerLeftPointerId=-1;state.steerRightPointerId=-1;
-        state.throttlePointerId=-1;state.brakePointerId=-1;
+        state.throttlePointerId=-1;state.brakePointerId=-1;state.carScalePointerId=-1;
         state.steerLeftPressed=false;state.steerRightPressed=false;
         state.throttlePressed=false;state.brakePressed=false;
         state.steeringInput=0.0f;
@@ -602,6 +624,10 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         if(id==state->brakePointerId){state->brakePointerId=-1;state->brakePressed=false;}
         if(id==state->steerLeftPointerId){state->steerLeftPointerId=-1;state->steerLeftPressed=false;}
         if(id==state->steerRightPointerId){state->steerRightPointerId=-1;state->steerRightPressed=false;}
+        if(id==state->carScalePointerId) {
+            state->carScalePointerId=-1;
+            saveScene(*state);
+        }
         updateSteeringInput(*state);
     };
     const auto claimRunPointer=[&](int index)->bool {
@@ -622,6 +648,11 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         if(control==3&&state->steerRightPointerId<0) {
             state->steerRightPointerId=id;state->steerRightPressed=true;
             updateSteeringInput(*state);return true;
+        }
+        if(control==4&&state->carScalePointerId<0) {
+            state->carScalePointerId=id;
+            updateVehicleScaleFromTouch(*state,px,static_cast<float>(screenWidth));
+            return true;
         }
         return false;
     };
@@ -655,7 +686,16 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         state->pinchDistance=pointerDistance(event);return 1;
     }
     if(action==AMOTION_EVENT_ACTION_MOVE) {
-        if(state->running)return 1;
+        if(state->running) {
+            for(std::size_t i=0;i<pointerCount;++i) {
+                if(AMotionEvent_getPointerId(event,static_cast<int>(i))==state->carScalePointerId) {
+                    updateVehicleScaleFromTouch(*state,AMotionEvent_getX(event,static_cast<int>(i)),
+                                                static_cast<float>(screenWidth));
+                    break;
+                }
+            }
+            return 1;
+        }
         if(!state->touchActive)return 0;
         state->pointerX=x;state->pointerY=y;
         if(pointerCount>=2U) {
@@ -702,7 +742,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
                    std::abs(y-state->downY)<18.0f)handleEditorAction(app,*state,3);
             } else {
                 state->steerLeftPointerId=-1;state->steerRightPointerId=-1;
-                state->throttlePointerId=-1;state->brakePointerId=-1;
+                state->throttlePointerId=-1;state->brakePointerId=-1;state->carScalePointerId=-1;
                 state->steerLeftPressed=false;state->steerRightPressed=false;
                 state->throttlePressed=false;state->brakePressed=false;
                 updateSteeringInput(*state);
@@ -861,14 +901,23 @@ void android_main(android_app* app) {
     }
     if(migratedLegacy) loadedScene=true;
     else loadedScene=state.lua.loadScene(source,state.scene,&error);
-    // Replace only the previous bundled city-drive demo; preserve user-authored scenes.
-    if(loadedScene && state.scene.name=="Kix City Drive") {
+    // Upgrade both earlier bundled driving scenes. Keep the car's saved slider size.
+    const bool bundledDemoScene=state.scene.name=="Kix City Drive"||
+        (state.scene.name=="Kix Vehicle Test Track"&&state.scene.objects.size()<=48U);
+    if(loadedScene&&bundledDemoScene) {
+        float savedCarScale=1.0f;
+        for(const auto& object:state.scene.objects)if(object.vehicleEnabled) {
+            savedCarScale=std::clamp(object.scale.x,0.65f,1.60f);break;
+        }
         const std::string updatedSource=readAsset(app->activity->assetManager,"scene.lua");
         kix::SceneDocument updatedScene;
         std::string migrationError;
         if(state.lua.loadScene(updatedSource,updatedScene,&migrationError)) {
+            for(auto& object:updatedScene.objects)if(object.vehicleEnabled) {
+                object.scale={savedCarScale,savedCarScale,savedCarScale};break;
+            }
             state.scene=std::move(updatedScene);
-            if(saveScene(state)) KIX_LOGI("KIX_DEFAULT_SCENE_MIGRATED: car-only vehicle test track");
+            if(saveScene(state)) KIX_LOGI("KIX_DEFAULT_SCENE_MIGRATED: car-only mountains and off-road test track");
             else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_SAVE_FAILED");
         } else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_FAILED: %s",migrationError.c_str());
     }
@@ -1014,7 +1063,8 @@ void android_main(android_app* app) {
                                          state.steerLeftPressed,state.steerRightPressed,
                                          state.throttlePressed,state.brakePressed,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
-                                         state.pointerX,state.pointerY,state.smoothedFps);
+                                         state.pointerX,state.pointerY,state.smoothedFps,
+                                         currentVehicleScale(state));
             if(!state.firstFrameLogged) {
                 KIX_LOGI("KIX_FIRST_FRAME_RENDERED");
                 state.firstFrameLogged=true;

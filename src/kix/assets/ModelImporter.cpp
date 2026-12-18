@@ -815,6 +815,49 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         setError(error, "glTF/GLB contains no supported triangle meshes: " + path);
         return false;
     }
+
+    // Merge static glTF submeshes by material before GPU upload. Large vehicle assets
+    // often contain thousands of tiny wheel/body meshes; one VAO/VBO/EBO per piece
+    // can exhaust mobile GLES drivers. Positions are already baked into each primitive
+    // for unskinned nodes, so merging is safe when material/node/skin all match.
+    const std::size_t originalPrimitiveCount=parsed.primitives.size();
+    using PrimitiveKey=std::array<std::size_t,3>;
+    std::map<PrimitiveKey,std::size_t> mergedLookup;
+    std::vector<ImportedPrimitive> compacted;
+    compacted.reserve(std::min<std::size_t>(parsed.primitives.size(),64U));
+    for(auto& source:parsed.primitives) {
+        const PrimitiveKey key{{source.materialIndex,
+            static_cast<std::size_t>(source.nodeIndex+1),
+            static_cast<std::size_t>(source.skinIndex+1)}};
+        const auto found=mergedLookup.find(key);
+        if(found==mergedLookup.end()) {
+            const std::size_t index=compacted.size();
+            mergedLookup.emplace(key,index);
+            compacted.push_back(std::move(source));
+            continue;
+        }
+        Mesh& target=compacted[found->second].mesh;
+        const std::size_t maxVertices=static_cast<std::size_t>(
+            std::numeric_limits<std::uint32_t>::max());
+        if(source.mesh.vertices.size()>maxVertices-target.vertices.size()) {
+            setError(error,"glTF merged primitive exceeds the 32-bit vertex index limit");
+            return false;
+        }
+        const std::uint32_t base=static_cast<std::uint32_t>(target.vertices.size());
+        target.vertices.insert(target.vertices.end(),
+                               source.mesh.vertices.begin(),source.mesh.vertices.end());
+        target.indices.reserve(target.indices.size()+source.mesh.indices.size());
+        for(const std::uint32_t index:source.mesh.indices) {
+            if(index>=source.mesh.vertices.size()) {
+                setError(error,"glTF primitive contains an out-of-range index during compaction");
+                return false;
+            }
+            target.indices.push_back(base+index);
+        }
+    }
+    parsed.primitives=std::move(compacted);
+    std::fprintf(stderr,"KIX_GLTF_PRIMITIVE_COMPACTION: model=%s before=%zu after=%zu materials=%zu\\n",
+                 path.c_str(),originalPrimitiveCount,parsed.primitives.size(),parsed.materials.size());
     output = std::move(parsed);
     if (error) error->clear();
     return true;

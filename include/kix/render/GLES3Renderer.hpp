@@ -23,7 +23,7 @@ public:
                       bool moveMode,bool running,bool colorPaletteMode,
                       bool steerLeftPressed,bool steerRightPressed,
                       bool throttlePressed,bool brakePressed,
-                      bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps);
+                      bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale);
     int editorActionAt(float x,float y) const noexcept;
     int pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept;
     int pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept;
