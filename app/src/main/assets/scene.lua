@@ -95,7 +95,7 @@ scene = {
       vehicle = true,
       body = {
         type="dynamic", shape="box",
-        collider_half_extents={x=1.30,y=0.62,z=1.38},
+        collider_half_extents={x=0.95,y=0.68,z=1.48},
         mass=1500.0, friction=1.22, restitution=0.28,
         linear_damping=0.025, angular_damping=0.16,
         use_gravity=true, continuous_collision=true, ccd_threshold=0.12

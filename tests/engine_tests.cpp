@@ -405,8 +405,8 @@ void testModelImporters() {
                     high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);high.z=std::max(high.z,p.z);
                 }
             }
-            CHECK(high.x-low.x>1.5f);
-            CHECK(high.y-low.y>1.3f);
+            CHECK(high.x-low.x>1.6f);
+            CHECK(high.y-low.y>1.5f);
             CHECK(high.z-low.z>2.8f);
             CHECK(std::abs(low.x+high.x)<0.02f);
             CHECK(std::abs(low.z+high.z)<0.02f);

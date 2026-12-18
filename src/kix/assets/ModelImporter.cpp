@@ -786,6 +786,23 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         }
     }
 
+    std::vector<Matrix4> importedNodeWorld(parsed.nodes.size(),Matrix4::identity());
+    std::vector<unsigned char> importedNodeState(parsed.nodes.size(),0U);
+    std::function<void(std::size_t)> buildImportedNodeWorld=[&](std::size_t index) {
+        if(index>=parsed.nodes.size()||importedNodeState[index]==2U)return;
+        if(importedNodeState[index]==1U)return;
+        importedNodeState[index]=1U;
+        const int parentIndex=parsed.nodes[index].parentIndex;
+        if(parentIndex>=0&&static_cast<std::size_t>(parentIndex)<parsed.nodes.size()) {
+            const std::size_t parent=static_cast<std::size_t>(parentIndex);
+            buildImportedNodeWorld(parent);
+            importedNodeWorld[index]=importedNodeWorld[parent]*parsed.nodes[index].matrix;
+        } else importedNodeWorld[index]=parsed.nodes[index].matrix;
+        importedNodeState[index]=2U;
+    };
+    for(std::size_t i=0;i<parsed.nodes.size();++i)buildImportedNodeWorld(i);
+
+    const bool preserveStaticNodeHierarchy=lower(path).find("new_car")!=std::string::npos;
     bool importedAny = false;
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
         const cgltf_node& node = data->nodes[n];
@@ -804,8 +821,10 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                 skinIndex=static_cast<int>(candidate);
                 skinJointCount=node.skin->joints_count;
             }
+            const int importedNodeIndex=(skinIndex>=0||preserveStaticNodeHierarchy)
+                ?static_cast<int>(n):-1;
             if (!importGltfPrimitive(node.mesh->primitives[p],
-                                     static_cast<int>(n),skinIndex,skinJointCount,
+                                     importedNodeIndex,skinIndex,skinJointCount,
                                      parsed,error)) {
                 freeData();
                 return false;
@@ -817,6 +836,16 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                     if (sourceMaterial >= data->materials &&
                         sourceMaterial < data->materials + data->materials_count)
                         imported.materialIndex = static_cast<std::size_t>(sourceMaterial - data->materials);
+                }
+                // Static models except the Offroad car bake transforms and merge by material.
+                // The Offroad car keeps node-local meshes so its four wheel groups animate.
+                if(skinIndex<0&&!preserveStaticNodeHierarchy&&
+                   static_cast<std::size_t>(n)<importedNodeWorld.size()) {
+                    const Matrix4& nodeWorld=importedNodeWorld[static_cast<std::size_t>(n)];
+                    for(auto& vertex:imported.mesh.vertices) {
+                        vertex.position=nodeWorld.transformPoint(vertex.position);
+                        vertex.normal=transformNormal(nodeWorld.data(),vertex.normal);
+                    }
                 }
                 importedAny = true;
             }
@@ -912,7 +941,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         };
         for(std::size_t i=0;i<parsed.nodes.size();++i)buildWorld(i);
 
-        constexpr float vehicleAssetScale=1.0f;
+        constexpr float vehicleAssetScale=3.5f;
         constexpr float vehicleYawDegrees=-138.0f;
         const Matrix4 align=Matrix4::rotation(Quaternion::fromEulerRadians(
             {0.0f,vehicleYawDegrees*3.1415926535f/180.0f,0.0f}));

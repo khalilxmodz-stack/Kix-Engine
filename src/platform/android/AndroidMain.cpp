@@ -325,7 +325,7 @@ void loadSceneModels(android_app* app,AppState& state) {
              object.name=="BMW M3 Touring")) {
             object.modelPath="models/bomb/new_car/scene.gltf";
             object.name="Offroad Car";
-            object.colliderHalfExtents={1.30f,0.62f,1.38f};
+            object.colliderHalfExtents={0.95f,0.68f,1.48f};
             object.rigidBody.mass=1500.0f;
             object.rigidBody.friction=1.22f;
             object.rigidBody.restitution=0.28f;
@@ -335,7 +335,7 @@ void loadSceneModels(android_app* app,AppState& state) {
         } else if(object.vehicleEnabled&&
                   object.modelPath.find("models/bomb/new_car/scene.gltf")!=std::string::npos&&
                   object.colliderHalfExtents.x<1.0f) {
-            object.colliderHalfExtents={1.30f,0.62f,1.38f};
+            object.colliderHalfExtents={0.95f,0.68f,1.48f};
             object.rigidBody.mass=1500.0f;
             object.rigidBody.friction=1.22f;
             object.rigidBody.restitution=0.28f;
