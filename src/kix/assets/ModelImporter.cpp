@@ -319,7 +319,7 @@ bool importGltfPrimitive(const cgltf_primitive& primitive,
         vertex.position=p;
         vertex.normal=normal.normalized();
         vertex.u=u;vertex.v=v;
-        if(skinned) {
+        if(skinIndex>=0) {
             float totalWeight=0.0f;
             for(std::size_t influence=0;influence<4U;++influence) {
                 const float rawJoint=jointValues[i*4U+influence];

@@ -412,6 +412,9 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         }
         gpu.nodeIndex=primitive.nodeIndex;
         gpu.skinIndex=primitive.skinIndex;
+        gpu.vehicleWheelIndex=primitive.vehicleWheelIndex;
+        gpu.vehicleWheelCenter=primitive.vehicleWheelCenter;
+        gpu.vehicleSteeringWheel=primitive.vehicleSteeringWheel;
         candidate.primitives.push_back(std::move(gpu));
     }
     if(candidate.primitives.empty()) {
@@ -419,6 +422,7 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         if(error)*error="Every imported mesh failed to upload to OpenGL";
         return false;
     }
+    candidate.rig.modelTransform=model.modelTransform;
     candidate.rig.modelTransform=model.modelTransform;
     candidate.rig.nodes=model.nodes;
     candidate.rig.skins=model.skins;
@@ -795,6 +799,15 @@ bool GLES3Renderer::initialize(std::string* error) {
     return true;
 }
 
+void GLES3Renderer::setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds) noexcept {
+    if(!std::isfinite(forwardSpeed)||!std::isfinite(steeringAngle)||
+       !std::isfinite(deltaSeconds)||deltaSeconds<0.0f)return;
+    const float dt=std::clamp(deltaSeconds,0.0f,0.05f);
+    vehicleWheelSpinRadians_=std::remainder(
+        vehicleWheelSpinRadians_+forwardSpeed/0.40f*dt,6.28318530718f);
+    vehicleSteeringAngle_=std::clamp(steeringAngle,-0.62f,0.62f);
+}
+
 void GLES3Renderer::resize(int width,int height) {
     width_=width>0?width:1;
     height_=height>0?height:1;
@@ -844,13 +857,31 @@ void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeco
         glBindVertexArray(mesh.vao);glDrawElements(GL_TRIANGLES,mesh.indexCount,GL_UNSIGNED_INT,nullptr);
     };
     for(const auto& object:scene.objects) {
-        const Matrix4 model=modelFor(object,elapsedSeconds);
+        const Matrix4 objectModel=modelFor(object,elapsedSeconds);
         const auto found=models_.find(object.modelPath);
         if(!object.modelPath.empty()&&found!=models_.end()) {
-            for(const auto& primitive:found->second.primitives)renderMesh(primitive.mesh,model);
+            const GpuModel& gpu=found->second;
+            std::vector<Matrix4> nodeWorld;
+            const bool poseReady=evaluateAnimationPose(gpu.rig,0U,elapsedSeconds,true,nodeWorld);
+            for(const auto& primitive:gpu.primitives) {
+                const Matrix4 node=primitive.nodeIndex>=0&&poseReady&&
+                    static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()
+                    ?nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:Matrix4::identity();
+                Matrix4 model=objectModel*gpu.rig.modelTransform;
+                if(primitive.vehicleWheelIndex>=0) {
+                    const float steer=primitive.vehicleSteeringWheel?vehicleSteeringAngle_:0.0f;
+                    const Matrix4 wheelAnimation=
+                        Matrix4::translation(primitive.vehicleWheelCenter)*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({0.0f,steer,0.0f}))*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_,0.0f,0.0f}))*
+                        Matrix4::translation(-primitive.vehicleWheelCenter);
+                    model=model*wheelAnimation*node;
+                } else model=model*node;
+                renderMesh(primitive.mesh,model);
+            }
         } else {
             const std::size_t i=static_cast<std::size_t>(object.type);
-            if(i<meshes_.size())renderMesh(meshes_[i],model);
+            if(i<meshes_.size())renderMesh(meshes_[i],objectModel);
         }
     }
     glBindVertexArray(0);glUseProgram(0);glDisable(GL_POLYGON_OFFSET_FILL);glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -896,7 +927,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                 if(primitive.textureIndex>=0&&
                    static_cast<std::size_t>(primitive.textureIndex)<gpu.textures.size())
                     texture=gpu.textures[static_cast<std::size_t>(primitive.textureIndex)];
-                Matrix4 model=objectModel;
+                Matrix4 model=objectModel*gpu.rig.modelTransform;
                 const std::vector<Matrix4>* palette=nullptr;
                 std::vector<Matrix4> skinPalette;
                 if(primitive.skinIndex>=0&&poseReady&&primitive.nodeIndex>=0&&
@@ -906,7 +937,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     const Matrix4 meshNodeWorld=nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
                     Matrix4 inverseMesh;
                     if(meshNodeWorld.inverse(inverseMesh)) {
-                        model=objectModel*meshNodeWorld;
+                        model=objectModel*gpu.rig.modelTransform*meshNodeWorld;
                         skinPalette.reserve(skin.joints.size());
                         for(std::size_t joint=0;joint<skin.joints.size();++joint) {
                             const std::uint32_t nodeIndex=skin.joints[joint];
@@ -920,7 +951,20 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                 }
                 if(primitive.skinIndex<0&&primitive.nodeIndex>=0&&poseReady&&
                    static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size())
-                    model=objectModel*nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
+                    model=objectModel*gpu.rig.modelTransform*
+                          nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
+                if(primitive.vehicleWheelIndex>=0) {
+                    const float steer=primitive.vehicleSteeringWheel?vehicleSteeringAngle_:0.0f;
+                    const Matrix4 wheelAnimation=
+                        Matrix4::translation(primitive.vehicleWheelCenter)*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({0.0f,steer,0.0f}))*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_,0.0f,0.0f}))*
+                        Matrix4::translation(-primitive.vehicleWheelCenter);
+                    const Matrix4 node=primitive.nodeIndex>=0&&poseReady&&
+                        static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()
+                        ?nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:Matrix4::identity();
+                    model=objectModel*gpu.rig.modelTransform*wheelAnimation*node;
+                }
                 const Matrix4 mvp=projection_*view*model;
                 drawPart(primitive.mesh,primitive.material,texture,model,mvp,palette);
             }

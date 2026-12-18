@@ -16,6 +16,7 @@ public:
     bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
     bool loadModel(const std::string& name,const ImportedModel& model,std::string* error=nullptr);
     void resize(int width,int height);
+    void setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds) noexcept;
     void setRuntimeMode(bool enabled) noexcept { runtimeMode_=enabled; }
     int runControlAt(float x,float y) const noexcept;
     void draw(const SceneDocument& scene,float elapsedSeconds);
@@ -40,6 +41,9 @@ private:
     struct GpuModelPrimitive {
         GpuMesh mesh; Material material{}; int textureIndex{-1};
         int nodeIndex{-1},skinIndex{-1};
+        int vehicleWheelIndex{-1};
+        Vector3 vehicleWheelCenter{};
+        bool vehicleSteeringWheel{false};
     };
     struct GpuModel {
         std::vector<GpuModelPrimitive> primitives;
@@ -82,6 +86,8 @@ private:
     bool shadowsReady_{false};
     bool reflectionReady_{false};
     bool runtimeMode_{false};
+    float vehicleWheelSpinRadians_{0.0f};
+    float vehicleSteeringAngle_{0.0f};
     int reflectionFace_{0};
     Vector3 reflectionProbePosition_{};
     static constexpr int shadowResolution_=1024;
