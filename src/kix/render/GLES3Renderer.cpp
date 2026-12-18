@@ -130,6 +130,8 @@ Glyph glyph(char c) {
         case ':': return {0,4,4,0,4,4,0};
         case '-': return {0,0,0,31,0,0,0};
         case '.': return {0,0,0,0,0,12,12};
+        case '<': return {8,4,2,1,2,4,8};
+        case '>': return {2,4,8,16,8,4,2};
         default: return {0,0,0,0,0,0,0};
     }
 }
@@ -597,7 +599,7 @@ bool GLES3Renderer::createShadowMap(std::string* error) {
     shadowViewProjectionLocation_=glGetUniformLocation(shadowProgram_,"uLightViewProjection");
     glGenTextures(1,&shadowTexture_);glBindTexture(GL_TEXTURE_2D,shadowTexture_);
     glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,shadowResolution_,shadowResolution_,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glGenFramebuffers(1,&shadowFramebuffer_);glBindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer_);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,shadowTexture_,0);
@@ -642,10 +644,14 @@ bool GLES3Renderer::initialize(std::string* error) {
         "vec3 f0=mix(vec3(0.04),albedo,m),F=fresnelSchlick(max(dot(H,V),0.0),f0);"
         "float D=distributionGGX(N,H,r),G=geometrySchlick(nv,r)*geometrySchlick(nl,r);"
         "vec3 spec=(D*G*F)/max(4.0*nv*nl,0.001),kd=(1.0-F)*(1.0-m);"
-        "float visibility=shadowVisibility(N,L);vec3 direct=(kd*albedo/PI+spec)*vec3(3.0,2.85,2.6)*nl*mix(0.20,1.0,visibility);"
-        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*albedo*(1.0-m)*0.48;"
+        "float visibility=shadowVisibility(N,L);vec3 direct=(kd*albedo/PI+spec)*vec3(3.25,3.05,2.82)*nl*mix(0.18,1.0,visibility);"
+        "vec3 diffuseEnv=textureLod(uEnvironment,N,5.0).rgb*albedo*(1.0-m)*0.42;"
+        "float skyWeight=clamp(N.y*0.5+0.5,0.0,1.0);"
+        "vec3 hemi=mix(vec3(0.095,0.105,0.125),vec3(0.34,0.43,0.58),skyWeight);"
+        "vec3 ambient=albedo*hemi*(1.0-m)*mix(0.72,1.0,1.0-r);"
+        "vec3 groundBounce=albedo*vec3(0.10,0.075,0.055)*(1.0-m)*max(-N.y,0.0);"
         "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.68);"
-        "vec3 color=direct+diffuseEnv+envSpec*mix(0.82,1.95,m);color=color/(color+vec3(1.0));"
+        "vec3 color=direct+diffuseEnv+ambient+groundBounce+envSpec*mix(0.82,1.95,m);color=color/(color+vec3(1.0));"
         "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
     program_=linkProgram(vertexSource,fragmentSource,error);
     if(!program_) return false;
@@ -1026,19 +1032,26 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
 
 int GLES3Renderer::runControlAt(float x,float y) const noexcept {
     if(!runtimeMode_)return -1;
-    const float radius=std::clamp(static_cast<float>(width_)*0.085f,30.0f,42.0f);
+    const float width=static_cast<float>(width_);
     const float cy=static_cast<float>(height_)-100.0f;
-    const float brakeX=static_cast<float>(width_)-146.0f;
-    const float gasX=static_cast<float>(width_)-62.0f;
-    const float dxBrake=x-brakeX,dxGas=x-gasX,dy=y-cy;
-    if(dxBrake*dxBrake+dy*dy<=radius*radius*1.45f)return 0;
-    if(dxGas*dxGas+dy*dy<=radius*radius*1.45f)return 1;
+    const float radius=std::clamp(width*0.085f,30.0f,42.0f);
+    const float steerRadius=std::clamp(width*0.075f,28.0f,38.0f);
+    const float brakeX=width-146.0f,gasX=width-62.0f;
+    const float leftX=72.0f,rightX=158.0f;
+    const auto inside=[&](float cx,float r) {
+        const float dx=x-cx,dy=y-cy;
+        return dx*dx+dy*dy<=r*r*1.45f;
+    };
+    if(inside(brakeX,radius))return 0;
+    if(inside(gasX,radius))return 1;
+    if(inside(leftX,steerRadius))return 2;
+    if(inside(rightX,steerRadius))return 3;
     return -1;
 }
 
 void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
                                  bool moveMode,bool running,bool colorPaletteMode,
-                                 float joystickX,float joystickY,bool joystickActive,
+                                 bool steerLeftPressed,bool steerRightPressed,
                                  bool throttlePressed,bool brakePressed,
                                  bool draggingPrimitive,int primitiveType,float pointerX,float pointerY) {
     if(!uiProgram_||!uiVertexArray_) return;
@@ -1050,20 +1063,23 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         addText(controls,"KIX DRIVE",14.0f,19.0f,1.1f,0.62f,0.82f,1.0f,width_,height_);
         addRect(controls,w-86.0f,6.0f,78.0f,36.0f,0.52f,0.13f,0.11f,0.96f,width_,height_);
         addText(controls,"STOP",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
-        const float joyX=78.0f,joyY=h-105.0f;
-        addCircle(controls,joyX,joyY,68.0f,0.055f,0.075f,0.095f,0.66f,width_,height_);
-        addCircle(controls,joyX,joyY,58.0f,0.16f,0.21f,0.27f,0.62f,width_,height_);
-        addCircle(controls,joyX+std::clamp(joystickX,-1.0f,1.0f)*32.0f,
-                  joyY-std::clamp(joystickY,-1.0f,1.0f)*32.0f,25.0f,
-                  joystickActive?0.22f:0.16f,joystickActive?0.52f:0.28f,
-                  joystickActive?0.86f:0.40f,0.94f,width_,height_);
-        addText(controls,"STEER",joyX-20.0f,joyY+82.0f,0.82f,0.88f,0.93f,1.0f,width_,height_);
-        const float radius=std::clamp(w*0.085f,30.0f,42.0f),cy=h-100.0f;
+        const float cy=h-100.0f;
+        const float steerRadius=std::clamp(w*0.075f,28.0f,38.0f);
+        const float leftX=72.0f,rightX=158.0f;
+        addCircle(controls,leftX,cy,steerRadius,steerLeftPressed?0.16f:0.075f,
+                  steerLeftPressed?0.48f:0.12f,steerLeftPressed?0.82f:0.18f,0.90f,width_,height_);
+        addCircle(controls,rightX,cy,steerRadius,steerRightPressed?0.16f:0.075f,
+                  steerRightPressed?0.48f:0.12f,steerRightPressed?0.82f:0.18f,0.90f,width_,height_);
+        addText(controls,"<",leftX-5.0f,cy-6.0f,1.8f,1.0f,1.0f,1.0f,width_,height_);
+        addText(controls,">",rightX-5.0f,cy-6.0f,1.8f,1.0f,1.0f,1.0f,width_,height_);
+        addText(controls,"LEFT",leftX-16.0f,cy+52.0f,0.70f,0.88f,0.93f,1.0f,width_,height_);
+        addText(controls,"RIGHT",rightX-23.0f,cy+52.0f,0.70f,0.88f,0.93f,1.0f,width_,height_);
+        const float radius=std::clamp(w*0.085f,30.0f,42.0f);
         const float brakeX=w-146.0f,gasX=w-62.0f;
         addCircle(controls,brakeX,cy,radius,brakePressed?0.62f:0.27f,brakePressed?0.16f:0.20f,0.15f,0.88f,width_,height_);
         addText(controls,"BRAKE",brakeX-24.0f,cy+3.0f,0.70f,1.0f,1.0f,1.0f,width_,height_);
         addCircle(controls,gasX,cy,radius,0.12f,throttlePressed?0.62f:0.36f,throttlePressed?0.33f:0.22f,0.90f,width_,height_);
-        addText(controls,"GAS",gasX-12.0f,cy+3.0f,0.82f,1.0f,1.0f,1.0f,width_,height_);
+        addText(controls,"ACCEL",gasX-19.0f,cy+3.0f,0.72f,1.0f,1.0f,1.0f,width_,height_);
         glDisable(GL_DEPTH_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(uiProgram_);glBindVertexArray(uiVertexArray_);glBindBuffer(GL_ARRAY_BUFFER,uiVertexBuffer_);
         glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(controls.size()*sizeof(UiVertex)),controls.data(),GL_STREAM_DRAW);
