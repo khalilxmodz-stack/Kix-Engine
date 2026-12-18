@@ -15,7 +15,8 @@ public:
     static std::shared_ptr<const CollisionMeshData> buildTriangleMesh(const Mesh& mesh);
     // Raycast only against static scene geometry and the optional fallback ground plane.
     static bool raycastStatic(const SceneDocument& scene,const Vector3& origin,const Vector3& direction,
-                              float maxDistance,RaycastHit& hit,float groundY=-1.0f) noexcept;
+                              float maxDistance,RaycastHit& hit,float groundY=-1.0f,
+                              float minimumNormalY=-1.0f) noexcept;
     // 3D rigid bodies: oriented boxes, spheres, capsules, planes and static triangle meshes.
     static void step(SceneDocument& scene,std::vector<Vector3>& velocities,
                      float deltaSeconds,float groundY=-1.0f) noexcept;

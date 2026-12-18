@@ -592,6 +592,13 @@ void continuousCollisionMove(SceneDocument& scene,SceneObjectSpec& moving,const 
     for(auto& target:scene.objects) {
         if(target.id==moving.id||!target.collisionEnabled||invMass(target)>0.0f)continue;
         float toi=1.0f;Vector3 outward{};
+        // Wheel suspension and the iterative solver handle thin upward-facing road slabs.
+        // Sweeping a large sphere against their end caps creates false walls at ramp joins.
+        if(moving.vehicleEnabled&&target.rigidBody.type==RigidBodyType::Static&&
+           target.rigidBody.shape==CollisionShape::Box) {
+            const Vector3 roadHalf=half(target);
+            if(roadHalf.y<=0.34f&&up(target).y>=0.20f)continue;
+        }
         if(sweepAgainstStatic(start,delta,sweepRadius,target,toi,outward)&&toi<earliest) {
             earliest=toi;hitOutward=outward;hitObject=&target;
         }
@@ -734,7 +741,7 @@ std::shared_ptr<const CollisionMeshData> PhysicsWorld::buildTriangleMesh(const M
 
 
 bool PhysicsWorld::raycastStatic(const SceneDocument& scene,const Vector3& origin,const Vector3& direction,
-                                 float maxDistance,RaycastHit& hit,float groundY) noexcept {
+                                 float maxDistance,RaycastHit& hit,float groundY,float minimumNormalY) noexcept {
     const float directionLength=direction.length();
     if(!std::isfinite(directionLength)||directionLength<1.0e-6f||
        !std::isfinite(maxDistance)||maxDistance<=0.0f)return false;
@@ -746,7 +753,11 @@ bool PhysicsWorld::raycastStatic(const SceneDocument& scene,const Vector3& origi
         if(!std::isfinite(distance)||distance<0.0f||distance>nearest)return;
         const float n2=normal.lengthSquared();
         if(n2<1.0e-8f)return;
-        nearest=distance;found=true;best.point=point;best.normal=normal/std::sqrt(n2);
+        const Vector3 orientedNormal=normal/std::sqrt(n2);
+        // Suspension rays must not mistake a ramp's end face or underside for a drivable surface.
+        // Rejected hits do not hide lower valid surfaces.
+        if(orientedNormal.y<minimumNormalY)return;
+        nearest=distance;found=true;best.point=point;best.normal=orientedNormal;
         best.distance=distance;best.objectId=objectId;
     };
     // The flat plane is only a fallback where no city/prop surface is hit.
@@ -857,18 +868,66 @@ void PhysicsWorld::step(SceneDocument& scene,std::vector<Vector3>& velocities,fl
                 v.x*=slide;v.z*=slide;o.rigidBody.angularVelocity.x*=slide;o.rigidBody.angularVelocity.z*=slide;}}
             continuousCollisionMove(scene,o,previousPosition,o.position,v);
         }
-        std::vector<Entry> entries;entries.reserve(scene.objects.size());
-        for(std::size_t i=0;i<scene.objects.size();++i)if(scene.objects[i].collisionEnabled&&!plane(scene.objects[i]))entries.push_back({i,bounds(scene.objects[i])});
-        std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.box.lo.x<b.box.lo.x;});
-        for(std::size_t i=0;i<entries.size();++i){auto& a=scene.objects[entries[i].index];
-            for(std::size_t j=i+1;j<entries.size();++j){if(entries[j].box.lo.x>entries[i].box.hi.x)break;
-                auto& b=scene.objects[entries[j].index];if(invMass(a)+invMass(b)<=0||!overlaps(entries[i].box,entries[j].box))continue;
-                Contact c;if(contact(a,b,c))resolve(a,b,velocities[entries[i].index],velocities[entries[j].index],c);}}
-        for(std::size_t i=0;i<scene.objects.size();++i){auto& body=scene.objects[i];if(!body.collisionEnabled||plane(body)||invMass(body)<=0)continue;
-            for(auto& p:scene.objects){if(!p.collisionEnabled||!plane(p))continue;Contact c;Vector3 staticVelocity{};
-                if(contact(body,p,c))resolve(body,p,velocities[i],staticVelocity,c);}}
-        for(std::size_t i=0;i<scene.objects.size();++i){auto& o=scene.objects[i];if(invMass(o)<=0||o.vehicleEnabled)continue;
-            const float floor=groundY+planeSupport(o,{0,1,0});if(o.position.y<floor){o.position.y=floor;if(velocities[i].y<0)velocities[i].y=0;}}
+        // Multiple sequential-impulse passes settle compound contacts and ramp seams
+        // without one large positional correction launching the chassis.
+        for(int iteration=0;iteration<4;++iteration) {
+            std::vector<Entry> entries;entries.reserve(scene.objects.size());
+            for(std::size_t i=0;i<scene.objects.size();++i)
+                if(scene.objects[i].collisionEnabled&&!plane(scene.objects[i]))
+                    entries.push_back({i,bounds(scene.objects[i])});
+            std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.box.lo.x<b.box.lo.x;});
+            for(std::size_t i=0;i<entries.size();++i) {
+                auto& a=scene.objects[entries[i].index];
+                const Aabb currentA=bounds(a);
+                for(std::size_t j=i+1;j<entries.size();++j) {
+                    if(entries[j].box.lo.x>currentA.hi.x)break;
+                    auto& b=scene.objects[entries[j].index];
+                    if(invMass(a)+invMass(b)<=0||!overlaps(currentA,bounds(b)))continue;
+                    Contact c;if(!contact(a,b,c))continue;
+                    // Thin road slabs only collide through their top or bottom face.
+                    // Their end/side SAT contacts at ramp joins are not physical walls.
+                    const auto walkableSlab=[](const SceneObjectSpec& object) {
+                        return object.rigidBody.type==RigidBodyType::Static&&
+                               object.rigidBody.shape==CollisionShape::Box&&
+                               half(object).y<=0.34f&&up(object).y>=0.20f;
+                    };
+                    const SceneObjectSpec* slab=nullptr;
+                    const SceneObjectSpec* vehicle=nullptr;
+                    Vector3 vehicleOutward{};
+                    if(a.vehicleEnabled&&walkableSlab(b)) {
+                        slab=&b;vehicle=&a;vehicleOutward=-c.normal;
+                    } else if(b.vehicleEnabled&&walkableSlab(a)) {
+                        slab=&a;vehicle=&b;vehicleOutward=c.normal;
+                    }
+                    if(slab&&vehicle) {
+                        const Vector3 surfaceUp=up(*slab);
+                        const float sideOfSurface=Vector3::dot(vehicle->position-slab->position,surfaceUp);
+                        const float alignment=Vector3::dot(vehicleOutward,surfaceUp)*
+                                              (sideOfSurface>=0.0f?1.0f:-1.0f);
+                        if(alignment<0.20f)continue;
+                    }
+                    resolve(a,b,velocities[entries[i].index],velocities[entries[j].index],c);
+                }
+            }
+            for(std::size_t i=0;i<scene.objects.size();++i) {
+                auto& body=scene.objects[i];
+                if(!body.collisionEnabled||plane(body)||invMass(body)<=0)continue;
+                for(auto& surface:scene.objects) {
+                    if(!surface.collisionEnabled||!plane(surface))continue;
+                    Contact c;Vector3 staticVelocity{};
+                    if(contact(body,surface,c))resolve(body,surface,velocities[i],staticVelocity,c);
+                }
+            }
+            for(std::size_t i=0;i<scene.objects.size();++i) {
+                auto& object=scene.objects[i];
+                if(invMass(object)<=0||object.vehicleEnabled)continue;
+                const float floor=groundY+planeSupport(object,{0,1,0});
+                if(object.position.y<floor) {
+                    object.position.y=floor;
+                    if(velocities[i].y<0)velocities[i].y=0;
+                }
+            }
+        }
     }
 }
 CharacterController::CharacterController(CharacterControllerConfig c) noexcept:config_(c){
@@ -963,7 +1022,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         chassisUp*Vector3::dot(state.linearVelocity,chassisUp);
     const float speed=planarVelocity.length();
     const float forwardSpeed=Vector3::dot(state.linearVelocity,chassisForward);
-    const float steeringFade=1.0f-0.42f*std::clamp(speed/config_.maxSpeed,0.0f,1.0f);
+    const float steeringFade=1.0f-0.60f*std::clamp(speed/config_.maxSpeed,0.0f,1.0f);
     const float targetSteering=steer*config_.maxSteerRadians*steeringFade;
     state.steeringAngle+=(targetSteering-state.steeringAngle)*
         (1.0f-std::exp(-config_.steeringResponse*dt));
@@ -995,7 +1054,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const Vector3 wheelOrigin=body->position+arms[i]+chassisUp*rayStart;
         const float rayLength=rayStart+wheelRadius+suspensionRest+suspensionTravel;
         grounded[i]=PhysicsWorld::raycastStatic(scene,wheelOrigin,rayDirection,rayLength,
-                                                wheelHits[i],groundY);
+                                                wheelHits[i],groundY,0.55f);
         float suspensionDistance=suspensionRest+suspensionTravel;
         if(grounded[i])suspensionDistance=wheelHits[i].distance-rayStart-wheelRadius;
         compress[i]=grounded[i]?std::clamp(suspensionRest-suspensionDistance,
@@ -1108,7 +1167,10 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
             (driven?1.0f-hand*(1.0f-config_.handbrakeGrip):1.0f);
         const float normal=normalLoad[i];
         const float limit=grip*normal;
-        float side=std::clamp(-lateral*config_.corneringStiffness*config_.mass*0.25f,-limit,limit);
+        // Non-linear slip-angle response: lateral grip builds progressively, then saturates as the tyre slides.
+        const float slipAngle=std::atan2(lateral,std::max(std::abs(longitudinal),2.2f));
+        const float side=-limit*std::sin(1.30f*std::atan(
+            std::max(1.0f,config_.corneringStiffness*0.55f)*slipAngle));
         drive=std::clamp(drive,-limit,limit);
         const float combined=std::sqrt(side*side+drive*drive);
         if(combined>limit&&combined>eps){side*=limit/combined;drive*=limit/combined;}

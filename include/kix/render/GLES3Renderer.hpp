@@ -97,6 +97,6 @@ private:
     int reflectionFace_{0};
     Vector3 reflectionProbePosition_{};
     static constexpr int shadowResolution_=1024;
-    static constexpr int reflectionResolution_=96;
+    static constexpr int reflectionResolution_=128;
 };
 } // namespace kix

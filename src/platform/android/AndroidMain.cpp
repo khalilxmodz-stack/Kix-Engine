@@ -156,10 +156,10 @@ void configureGiantTruck(AppState& state) noexcept {
     config.suspensionRestLength=0.48f;config.suspensionTravel=0.42f;
     config.springStrength=24500.0f;config.damperStrength=6800.0f;
     config.antiRollStrength=7600.0f;config.bumpStopStrength=82000.0f;
-    config.tireFriction=1.30f;config.corneringStiffness=7.8f;
-    config.engineForce=26500.0f;config.brakeForce=34000.0f;
+    config.tireFriction=1.42f;config.corneringStiffness=7.8f;
+    config.engineForce=28500.0f;config.brakeForce=38500.0f;
     config.handbrakeGrip=0.22f;config.maxSteerRadians=0.46f;config.steeringResponse=6.8f;
-    config.uprightStrength=10.5f;config.uprightDamping=5.4f;config.maxBodyTiltDegrees=31.0f;
+    config.uprightStrength=9.2f;config.uprightDamping=5.8f;config.maxBodyTiltDegrees=38.0f;
     config.maxSpeed=42.0f;config.aerodynamicDrag=0.39f;config.rollingResistance=72.0f;
     config.downforceCoefficient=0.78f;config.raycastStartOffset=0.12f;
     config.wheelOffsets={{
@@ -1021,7 +1021,8 @@ void android_main(android_app* app) {
     // Upgrade both earlier bundled driving scenes. Keep the car's saved slider size.
     const bool bundledDemoScene=state.scene.name=="Kix City Drive"||
         state.scene.name=="Kix Vehicle Test Track"||
-        state.scene.name=="Kix Offroad Pro Test Track";
+        state.scene.name=="Kix Offroad Pro Test Track"||
+        state.scene.name=="Kix Offroad Pro Test Track v2";
     if(loadedScene&&bundledDemoScene) {
         float savedCarScale=1.0f;
         for(const auto& object:state.scene.objects)if(object.vehicleEnabled) {

@@ -559,6 +559,7 @@ void testFourWheelVehicleDynamics() {
     stableConfig.damperStrength=6800.0f;
     stableConfig.antiRollStrength=7600.0f;
     stableConfig.bumpStopStrength=82000.0f;
+    stableConfig.maxBodyTiltDegrees=38.0f;
     stableConfig.wheelOffsets={{
         {-1.30f,-0.50f,-1.64f},{1.30f,-0.50f,-1.64f},
         {-1.30f,-0.50f,1.64f},{1.30f,-0.50f,1.64f}}};
@@ -598,6 +599,35 @@ void testStaticTriangleRaycast() {
     CHECK(hit.objectId==scene.objects[0].id);
     CHECK(near(hit.point.y,0.5f,1.0e-2f));
     CHECK(hit.normal.y>0.0f);
+}
+
+
+void testDriveSurfaceRaycastFiltering() {
+    kix::SceneDocument scene;
+    kix::SceneObjectSpec steepPlane;
+    steepPlane.name="Steep Non-Drivable Face";
+    steepPlane.position={0.0f,1.0f,0.0f};
+    steepPlane.rotationDegrees.z=80.0f;
+    steepPlane.rigidBody.type=kix::RigidBodyType::Static;
+    steepPlane.rigidBody.shape=kix::CollisionShape::Plane;
+    steepPlane.collisionEnabled=true;
+    CHECK(scene.addObject(steepPlane));
+    kix::SceneObjectSpec road;
+    road.name="Flat Drivable Road";
+    road.position={0.0f,0.0f,0.0f};
+    road.rigidBody.type=kix::RigidBodyType::Static;
+    road.rigidBody.shape=kix::CollisionShape::Plane;
+    road.collisionEnabled=true;
+    CHECK(scene.addObject(road));
+
+    kix::RaycastHit unrestricted,drivable;
+    CHECK(kix::PhysicsWorld::raycastStatic(scene,{0.0f,2.0f,0.0f},{0.0f,-1.0f,0.0f},
+                                           20.0f,unrestricted,-10.0f));
+    CHECK(unrestricted.objectId==scene.objects[0].id);
+    CHECK(kix::PhysicsWorld::raycastStatic(scene,{0.0f,2.0f,0.0f},{0.0f,-1.0f,0.0f},
+                                           20.0f,drivable,-10.0f,0.55f));
+    CHECK(drivable.objectId==scene.objects[1].id);
+    CHECK(drivable.normal.y>0.99f);
 }
 
 void testCharacterStepAndSlopeConfiguration() {
@@ -817,7 +847,7 @@ int main() {
     testMath(); testCamera(); testMeshes(); testGraph(); testEngine();
     testLegacyImport(); testLuaRuntime(); testGravityPhysics(); testActiveCollision();
     testModelImporters(); testRigidBodyResponse(); testCharacterController();
-    testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testStaticTriangleRaycast(); testCharacterStepAndSlopeConfiguration();
+    testThreeDimensionalCollisionShapes(); testFourWheelVehicleDynamics(); testStaticTriangleRaycast(); testDriveSurfaceRaycastFiltering(); testCharacterStepAndSlopeConfiguration();
     testGlbSkinImporterEndToEnd();
     testSkeletalAnimationPose();
     testTriangleCityCollisionAndCcd();

@@ -676,7 +676,8 @@ bool GLES3Renderer::initialize(std::string* error) {
         "vec3 ambient=albedo*hemi*(1.0-m)*mix(0.72,1.0,1.0-r);"
         "vec3 groundBounce=albedo*vec3(0.10,0.075,0.055)*(1.0-m)*max(-N.y,0.0);"
         "vec3 reflected=reflect(-V,N),envSpec=textureLod(uEnvironment,reflected,r*5.5).rgb*fresnelSchlick(nv,f0)*(1.0-r*0.68);"
-        "vec3 color=direct+diffuseEnv+ambient+groundBounce+envSpec*mix(0.82,1.95,m);color=color/(color+vec3(1.0));"
+        "vec3 clearcoat=textureLod(uEnvironment,reflected,max(r*2.5,0.0)).rgb*fresnelSchlick(nv,vec3(0.04))*0.30*(1.0-r*0.45);"
+        "vec3 color=direct+diffuseEnv+ambient+groundBounce+envSpec*mix(0.90,2.15,m)+clearcoat;color=color/(color+vec3(1.0));"
         "color=pow(max(color,vec3(0.0)),vec3(1.0/2.2));outColor=vec4(color,1.0);}\n";
     program_=linkProgram(vertexSource,fragmentSource,error);
     if(!program_) return false;
@@ -979,7 +980,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
             }
         } else {
             if(object.vehicleEnabled) {
-                Material paint;paint.baseColor={0.80f,0.20f,0.055f};paint.roughness=0.28f;paint.metallic=0.52f;
+                Material paint;paint.baseColor={0.80f,0.20f,0.055f};paint.roughness=0.19f;paint.metallic=0.64f;
                 Material glass;glass.baseColor={0.035f,0.075f,0.11f};glass.roughness=0.12f;glass.metallic=0.30f;
                 Material rubber;rubber.baseColor={0.018f,0.022f,0.028f};rubber.roughness=0.96f;rubber.metallic=0.0f;
                 const auto drawFallbackPart=[&](std::size_t meshIndex,const Material& material,
@@ -1032,6 +1033,39 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     for(float zArch:{-1.64f,1.64f})
                         drawFallbackPart(0,paint,{side*1.18f,-0.02f,zArch},{0.22f,0.13f,0.76f});
                 }
+                // Hood cooling vents, raised louvers and windshield wipers.
+                for(float side:{-1.0f,1.0f}) {
+                    drawFallbackPart(0,trim,{side*0.43f,0.805f,-1.48f},{0.22f,0.025f,0.34f});
+                    for(int louver=0;louver<3;++louver)
+                        drawFallbackPart(0,rim,{side*0.43f,0.824f,-1.59f+static_cast<float>(louver)*0.105f},
+                                         {0.17f,0.012f,0.018f});
+                    drawFallbackPart(0,trim,{side*0.31f,1.245f,-0.755f},{0.36f,0.018f,0.035f});
+                    drawFallbackPart(0,trim,{side*1.17f,0.57f,0.10f},{0.055f,0.045f,0.22f});
+                }
+                drawFallbackPart(0,trim,{0.0f,0.405f,-2.315f},{0.50f,0.16f,0.028f});
+                drawFallbackPart(0,headlamp,{0.0f,0.405f,-2.334f},{0.39f,0.095f,0.012f});
+                drawFallbackPart(0,trim,{0.0f,0.48f,2.305f},{0.52f,0.16f,0.025f});
+                drawFallbackPart(0,tailLamp,{0.0f,0.48f,2.323f},{0.42f,0.085f,0.012f});
+                // Roof-mounted LED bar, five spot lamps and a flexible radio aerial.
+                drawFallbackPart(0,trim,{0.0f,1.52f,-0.24f},{0.76f,0.045f,0.075f});
+                for(int lamp=0;lamp<5;++lamp) {
+                    const float lx=-0.60f+static_cast<float>(lamp)*0.30f;
+                    drawFallbackPart(1,headlamp,{lx,1.57f,-0.24f},{0.095f,0.075f,0.065f});
+                }
+                drawFallbackPart(3,trim,{0.93f,1.49f,0.36f},{0.025f,0.18f,0.025f});
+                // A side-mounted snorkel, exhaust outlet and reinforced side-step grips.
+                drawFallbackPart(3,trim,{-1.13f,0.67f,-1.05f},{0.055f,0.36f,0.055f});
+                drawFallbackPart(3,rim,{-1.13f,1.04f,-1.05f},{0.085f,0.065f,0.085f});
+                drawFallbackPart(3,trim,{1.12f,0.30f,1.62f},{0.075f,0.28f,0.075f});
+                for(float side:{-1.0f,1.0f}) {
+                    for(int grip=0;grip<4;++grip)
+                        drawFallbackPart(0,rim,{side*1.16f,0.105f,-0.38f+static_cast<float>(grip)*0.28f},
+                                         {0.035f,0.018f,0.09f});
+                    for(int bolt=0;bolt<4;++bolt) {
+                        const float bz=-0.72f+static_cast<float>(bolt)*0.52f;
+                        drawFallbackPart(1,rim,{side*1.205f,0.12f,bz},{0.035f,0.035f,0.035f});
+                    }
+                }
                 // Rear spare tyre mount and strengthened bumper.
                 drawFallbackPart(0,trim,{0.0f,0.77f,2.24f},{0.72f,0.10f,0.10f});
                 drawFallbackPart(0,trim,{0.0f,0.20f,2.34f},{1.20f,0.10f,0.18f});
@@ -1068,9 +1102,9 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                                      {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
                     drawFallbackPart(3,trim,{xSide+side*tireWidth*0.72f,wheelY,zSide},
                                      {tireRadius*0.15f,0.065f,tireRadius*0.15f},wheelRotation);
-                    // Six raised tread blocks per tyre rotate with the wheel hub.
-                    for(int tread=0;tread<6;++tread) {
-                        const float angle=static_cast<float>(tread)*1.0471975512f;
+                    // Eight raised tread blocks per tyre rotate with the wheel hub.
+                    for(int tread=0;tread<8;++tread) {
+                        const float angle=static_cast<float>(tread)*0.7853981634f;
                         const Vector3 radial{0.0f,std::cos(angle)*(tireRadius+0.008f),
                                                   std::sin(angle)*(tireRadius+0.008f)};
                         const Vector3 treadPosition=Vector3{xSide,wheelY,zSide}+wheelRotation.rotate(radial);
