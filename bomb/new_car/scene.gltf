@@ -4144,106 +4144,106 @@
   ],
   "images": [
     {
-      "uri": "textures/material_diffuse.png"
+      "uri": "texture/material_diffuse.png"
     },
     {
-      "uri": "textures/material_specularGlossiness.png"
+      "uri": "texture/material_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_1_diffuse.png"
+      "uri": "texture/material_1_diffuse.png"
     },
     {
-      "uri": "textures/material_1_specularGlossiness.png"
+      "uri": "texture/material_1_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_3_diffuse.png"
+      "uri": "texture/material_3_diffuse.png"
     },
     {
-      "uri": "textures/material_3_specularGlossiness.png"
+      "uri": "texture/material_3_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_4_diffuse.png"
+      "uri": "texture/material_4_diffuse.png"
     },
     {
-      "uri": "textures/material_4_specularGlossiness.png"
+      "uri": "texture/material_4_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_10_diffuse.png"
+      "uri": "texture/material_10_diffuse.png"
     },
     {
-      "uri": "textures/material_10_specularGlossiness.png"
+      "uri": "texture/material_10_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_11_diffuse.png"
+      "uri": "texture/material_11_diffuse.png"
     },
     {
-      "uri": "textures/material_11_specularGlossiness.png"
+      "uri": "texture/material_11_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_13_diffuse.png"
+      "uri": "texture/material_13_diffuse.png"
     },
     {
-      "uri": "textures/material_13_specularGlossiness.png"
+      "uri": "texture/material_13_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_14_diffuse.png"
+      "uri": "texture/material_14_diffuse.png"
     },
     {
-      "uri": "textures/material_14_specularGlossiness.png"
+      "uri": "texture/material_14_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_15_diffuse.png"
+      "uri": "texture/material_15_diffuse.png"
     },
     {
-      "uri": "textures/material_15_specularGlossiness.png"
+      "uri": "texture/material_15_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_28_diffuse.png"
+      "uri": "texture/material_28_diffuse.png"
     },
     {
-      "uri": "textures/material_28_specularGlossiness.png"
+      "uri": "texture/material_28_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_34_diffuse.png"
+      "uri": "texture/material_34_diffuse.png"
     },
     {
-      "uri": "textures/material_35_diffuse.png"
+      "uri": "texture/material_35_diffuse.png"
     },
     {
-      "uri": "textures/material_36_diffuse.png"
+      "uri": "texture/material_36_diffuse.png"
     },
     {
-      "uri": "textures/material_36_specularGlossiness.png"
+      "uri": "texture/material_36_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_37_diffuse.png"
+      "uri": "texture/material_37_diffuse.png"
     },
     {
-      "uri": "textures/material_38_diffuse.png"
+      "uri": "texture/material_38_diffuse.png"
     },
     {
-      "uri": "textures/material_38_specularGlossiness.png"
+      "uri": "texture/material_38_specularGlossiness.png"
     },
     {
-      "uri": "textures/material_39_diffuse.png"
+      "uri": "texture/material_39_diffuse.png"
     },
     {
-      "uri": "textures/material_40_diffuse.png"
+      "uri": "texture/material_40_diffuse.png"
     },
     {
-      "uri": "textures/material_41_diffuse.png"
+      "uri": "texture/material_41_diffuse.png"
     },
     {
-      "uri": "textures/material_42_diffuse.png"
+      "uri": "texture/material_42_diffuse.png"
     },
     {
-      "uri": "textures/material_43_diffuse.png"
+      "uri": "texture/material_43_diffuse.png"
     },
     {
-      "uri": "textures/material_46_diffuse.png"
+      "uri": "texture/material_46_diffuse.png"
     },
     {
-      "uri": "textures/material_47_diffuse.png"
+      "uri": "texture/material_47_diffuse.png"
     }
   ],
   "materials": [

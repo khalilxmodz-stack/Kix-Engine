@@ -894,7 +894,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
             const Vector3 center{(minimum.x+maximum.x)*0.5f,
                                  (minimum.y+maximum.y)*0.5f,
                                  (minimum.z+maximum.z)*0.5f};
-            constexpr float vehicleAssetScale=3.0f;
+            constexpr float vehicleAssetScale=3.3f;
             for (auto& primitive : parsed.primitives) {
                 for (auto& vertex : primitive.mesh.vertices) {
                     vertex.position.x=(vertex.position.x-center.x)*vehicleAssetScale;
