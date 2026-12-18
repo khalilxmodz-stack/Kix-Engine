@@ -43,14 +43,14 @@ struct VehicleConfig {
     float springStrength{48000},damperStrength{8200},antiRollStrength{16000},bumpStopStrength{175000};
     float tireFriction{1.24f},corneringStiffness{7.4f},engineForce{12500},brakeForce{19500};
     float handbrakeGrip{0.24f},maxSteerRadians{0.50f},steeringResponse{8.5f};
-    float uprightStrength{8.8f},uprightDamping{4.8f},maxBodyTiltDegrees{32.0f};
+    float uprightStrength{8.8f},uprightDamping{4.8f},maxBodyTiltDegrees{28.0f};
     float maxSpeed{42.0f},aerodynamicDrag{0.36f},rollingResistance{58.0f};
     float downforceCoefficient{1.05f};
     float raycastStartOffset{0.10f};
-    // Fallback wheel positions; imported car pivots override these at load time.
+    // Stable fallback geometry; bundled Offroad pivots replace these when imported.
     std::array<Vector3,4> wheelOffsets{{
-        {-0.68f,-0.30f,-0.70f},{0.68f,-0.30f,-0.70f},
-        {-0.68f,-0.30f,0.70f},{0.68f,-0.30f,0.70f}}};
+        {-0.86f,-0.18f,-1.18f},{0.86f,-0.18f,-1.18f},
+        {-0.86f,-0.18f,1.18f},{0.86f,-0.18f,1.18f}}};
 };
 struct VehicleInput { float throttle{0},brake{0},steering{0},handbrake{0}; };
 struct VehicleState {
