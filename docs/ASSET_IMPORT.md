@@ -12,7 +12,7 @@ GPU skeletal skinning is supported for up to 256 joints per skin, with four vert
 
 ## Bundled car, city and NPC
 
-The root `kixEngine.zip` contains three models used in the default Android driving scene: `2023_bmw_m3_touring`, `ccity_building_set_1`, and `game_npc_character`. Gradle unpacks their complete folders (glTF, `.bin`, images and original `license.txt`) into generated APK assets. On first launch the NativeActivity copies these files to `<externalDataPath>/models/kixEngine/` using a generated asset manifest, so external glTF texture and buffer URIs resolve normally. Do not remove the license files or rename their relative texture paths.
+The root `bomb/` contains three models used in the default Android driving scene: `2023_bmw_m3_touring`, `ccity_building_set_1`, and `game_npc_character`. Gradle unpacks their complete folders (glTF, `.bin`, images and original `license.txt`) into generated APK assets. On first launch the NativeActivity copies these files to `<externalDataPath>/models/bomb/` using a generated asset manifest, so external glTF texture and buffer URIs resolve normally. Do not remove the license files or rename their relative texture paths.
 
 ## Android model location
 
