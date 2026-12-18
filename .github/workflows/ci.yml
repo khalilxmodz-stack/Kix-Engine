@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   linux:
@@ -54,7 +54,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Inspect bundled car, city and NPC models
+      - name: Import model archive into bomb/ and remove ZIP
+        run: |
+          python3 scripts/import_kixengine_assets.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A bomb kixEngine.zip
+          if ! git diff --cached --quiet; then
+            git commit -m "Import city, vehicle and NPC glTF assets into bomb"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+      - name: Inspect imported car, city and NPC models
         run: python3 scripts/inspect_kixengine_assets.py
       - name: Build Android APK
         run: gradle --no-daemon :app:assembleDebug
