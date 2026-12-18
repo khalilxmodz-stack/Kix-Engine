@@ -433,9 +433,11 @@ void testFourWheelVehicleDynamics() {
     CHECK(state.suspensionInitialized);
     CHECK(state.linearVelocity.z<0.0f);
     CHECK(scene.objects[0].vehicleEnabled);
-    input.throttle=0.0f;input.brake=1.0f;const float before=state.linearVelocity.length();
+    input.throttle=0.0f;input.brake=1.0f;
+    const float beforeForwardSpeed=std::abs(state.linearVelocity.z);
     for(int i=0;i<60;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
-    CHECK(state.linearVelocity.length()<before);
+    // Braking is tested on forward speed; suspension bounce must not inflate this reading.
+    CHECK(std::abs(state.linearVelocity.z)<beforeForwardSpeed);
 
     // Repeated steering at speed must not roll or pitch the chassis past its limit.
     input.brake=0.0f;
