@@ -3,6 +3,7 @@
 #include <kix/assets/ModelImporter.hpp>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <cstdint>
 #include <array>
 #include <cmath>
