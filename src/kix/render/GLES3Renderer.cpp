@@ -1100,18 +1100,41 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     drawFallbackPart(3,rubber,{xSide,wheelY,zSide},{tireRadius,tireWidth,tireRadius},wheelRotation);
                     drawFallbackPart(3,rim,{xSide+side*tireWidth*0.56f,wheelY,zSide},
                                      {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
+                    drawFallbackPart(3,rubber,{xSide+side*tireWidth*0.70f,wheelY,zSide},
+                                     {tireRadius*0.73f,0.026f,tireRadius*0.73f},wheelRotation);
+                    drawFallbackPart(3,rim,{xSide+side*tireWidth*0.66f,wheelY,zSide},
+                                     {tireRadius*0.43f,0.035f,tireRadius*0.43f},wheelRotation);
+                    drawFallbackPart(1,trim,{xSide+side*tireWidth*0.78f,wheelY,zSide},
+                                     {tireRadius*0.17f,tireRadius*0.17f,tireRadius*0.17f});
+                    for(int spoke=0;spoke<5;++spoke) {
+                        const float angle=static_cast<float>(spoke)*1.2566370614f;
+                        const Vector3 offset=wheelRotation.rotate({0.0f,std::cos(angle)*tireRadius*0.28f,std::sin(angle)*tireRadius*0.28f});
+                        const Quaternion spokeRotation=wheelRotation*Quaternion::fromEulerRadians({0.0f,angle,0.0f});
+                        drawFallbackPart(0,rim,{xSide+side*tireWidth*0.73f,wheelY+offset.y,zSide+offset.z},
+                                         {0.035f,0.045f,tireRadius*0.37f},spokeRotation);
+                    }
+                    for(int lug=0;lug<5;++lug) {
+                        const float angle=static_cast<float>(lug)*1.2566370614f;
+                        const Vector3 offset=wheelRotation.rotate({0.0f,std::cos(angle)*tireRadius*0.42f,std::sin(angle)*tireRadius*0.42f});
+                        drawFallbackPart(1,headlamp,{xSide+side*tireWidth*0.81f,wheelY+offset.y,zSide+offset.z},{0.035f,0.035f,0.035f});
+                    }
                     drawFallbackPart(3,trim,{xSide+side*tireWidth*0.72f,wheelY,zSide},
                                      {tireRadius*0.15f,0.065f,tireRadius*0.15f},wheelRotation);
-                    // Eight raised tread blocks per tyre rotate with the wheel hub.
-                    for(int tread=0;tread<8;++tread) {
-                        const float angle=static_cast<float>(tread)*0.7853981634f;
+                    for(int tread=0;tread<10;++tread) {
+                        const float angle=static_cast<float>(tread)*0.6283185307f;
                         const Vector3 radial{0.0f,std::cos(angle)*(tireRadius+0.008f),
                                                   std::sin(angle)*(tireRadius+0.008f)};
                         const Vector3 treadPosition=Vector3{xSide,wheelY,zSide}+wheelRotation.rotate(radial);
                         const Quaternion treadRotation=wheelRotation*
                             Quaternion::fromEulerRadians({angle,0.0f,0.0f});
                         drawFallbackPart(0,rubber,treadPosition,
-                                         {tireWidth*0.94f,0.085f,0.16f},treadRotation);
+                                         {tireWidth*0.92f,0.080f,0.13f},treadRotation);
+                        for(float shoulder:{-1.0f,1.0f}) {
+                            const Vector3 shoulderPosition=treadPosition+
+                                wheelRotation.rotate({shoulder*tireWidth*0.43f,0.0f,0.0f});
+                            drawFallbackPart(0,rubber,shoulderPosition,
+                                {tireWidth*0.30f,0.065f,0.105f},treadRotation);
+                        }
                     }
                 }
             } else {
@@ -1242,6 +1265,67 @@ int GLES3Renderer::editorActionAt(float x,float y) const noexcept {
     return -1;
 }
 
+int GLES3Renderer::mapPickerIndexAt(float x,float y) const noexcept {
+    const float w=static_cast<float>(width_),h=static_cast<float>(height_);
+    const int columns=width_<620?2:3,rows=6/columns;
+    const float margin=std::max(12.0f,w*0.025f),gap=10.0f,top=72.0f,bottom=28.0f;
+    const float cardW=(w-margin*2.0f-gap*static_cast<float>(columns-1))/static_cast<float>(columns);
+    const float cardH=(h-top-bottom-gap*static_cast<float>(rows-1))/static_cast<float>(rows);
+    if(x<margin||y<top||y>=h-bottom||cardW<=0.0f||cardH<=0.0f)return -1;
+    const int column=static_cast<int>((x-margin)/(cardW+gap));
+    const int row=static_cast<int>((y-top)/(cardH+gap));
+    if(column<0||column>=columns||row<0||row>=rows)return -1;
+    const float localX=x-(margin+static_cast<float>(column)*(cardW+gap));
+    const float localY=y-(top+static_cast<float>(row)*(cardH+gap));
+    return localX<cardW&&localY<cardH?row*columns+column:-1;
+}
+
+void GLES3Renderer::drawMapPickerUI() {
+    if(!uiProgram_||!uiVertexArray_)return;
+    const float w=static_cast<float>(width_),h=static_cast<float>(height_);
+    std::vector<UiVertex> ui;ui.reserve(6000);
+    addRect(ui,0,0,w,h,0.018f,0.027f,0.040f,0.98f,width_,height_);
+    const std::string heading="SELECT A MAP";const float titleScale=std::clamp(w*0.00155f,1.05f,1.45f);
+    addText(ui,heading,(w-static_cast<float>(heading.size())*6.0f*titleScale)*0.5f,22.0f,
+            titleScale,0.88f,0.94f,1.0f,width_,height_);
+    const std::array<std::string,6> names={{"1 CANYON RUN","2 ALPINE PASS","3 DESERT DUNES",
+        "4 VOLCANO RIM","5 FOREST TRAIL","6 GLACIER RUN"}};
+    const std::array<std::string,6> descriptions={{"CANYON JUMPS AND CLIFFS","HIGH SUMMIT CLIMBS",
+        "SOFT SAND AND DUNE HOPS","DARK ROCK AND STEEP RAMPS","NARROW FOREST RIDGES","ICE AND BLUE MOUNTAIN ROADS"}};
+    const std::array<std::array<float,3>,6> accents={{{{0.95f,0.43f,0.18f}},{{0.38f,0.72f,0.96f}},
+        {{0.91f,0.72f,0.30f}},{{0.91f,0.25f,0.16f}},{{0.29f,0.72f,0.42f}},{{0.35f,0.82f,0.91f}}}};
+    const int columns=width_<620?2:3,rows=6/columns;
+    const float margin=std::max(12.0f,w*0.025f),gap=10.0f,top=72.0f,bottom=28.0f;
+    const float cardW=(w-margin*2.0f-gap*static_cast<float>(columns-1))/static_cast<float>(columns);
+    const float cardH=(h-top-bottom-gap*static_cast<float>(rows-1))/static_cast<float>(rows);
+    for(int i=0;i<6;++i) {
+        const float x=margin+static_cast<float>(i%columns)*(cardW+gap);
+        const float y=top+static_cast<float>(i/columns)*(cardH+gap);
+        const auto& c=accents[static_cast<std::size_t>(i)];
+        addRect(ui,x,y,cardW,cardH,0.065f,0.085f,0.112f,0.98f,width_,height_);
+        addRect(ui,x,y,4.0f,cardH,c[0],c[1],c[2],1.0f,width_,height_);
+        addText(ui,names[static_cast<std::size_t>(i)],x+13.0f,y+17.0f,1.0f,0.94f,0.97f,1.0f,width_,height_);
+        addText(ui,descriptions[static_cast<std::size_t>(i)],x+13.0f,y+39.0f,0.67f,0.66f,0.76f,0.85f,width_,height_);
+        const float mx=x+cardW-61.0f,my=y+cardH-40.0f;
+        addRect(ui,mx,my,48.0f,26.0f,0.035f,0.050f,0.065f,1.0f,width_,height_);
+        if(i==0){addRect(ui,mx+6,my+8,8,12,c[0],c[1],c[2],1,width_,height_);addRect(ui,mx+20,my+4,8,17,0.60f,0.34f,0.20f,1,width_,height_);addRect(ui,mx+34,my+8,8,12,c[0],c[1],c[2],1,width_,height_);}
+        else if(i==1){addRect(ui,mx+5,my+17,38,3,c[0],c[1],c[2],1,width_,height_);addRect(ui,mx+10,my+11,28,3,c[0],c[1],c[2],1,width_,height_);addRect(ui,mx+16,my+5,16,3,c[0],c[1],c[2],1,width_,height_);}
+        else if(i==2){addCircle(ui,mx+12,my+18,6,c[0],c[1],c[2],1,width_,height_);addCircle(ui,mx+27,my+13,8,c[0],c[1],c[2],1,width_,height_);addCircle(ui,mx+40,my+19,5,c[0],c[1],c[2],1,width_,height_);}
+        else if(i==3){addCircle(ui,mx+24,my+15,11,0.38f,0.13f,0.10f,1,width_,height_);addCircle(ui,mx+24,my+15,6,c[0],c[1],c[2],1,width_,height_);}
+        else if(i==4){for(int tree=0;tree<4;++tree){const float tx=mx+8.0f+static_cast<float>(tree)*11.0f;addRect(ui,tx,my+14,3,8,0.34f,0.22f,0.12f,1,width_,height_);addCircle(ui,tx+1.5f,my+10,5,c[0],c[1],c[2],1,width_,height_);}}
+        else {addRect(ui,mx+6,my+5,36,3,c[0],c[1],c[2],1,width_,height_);addRect(ui,mx+11,my+11,26,3,c[0],c[1],c[2],1,width_,height_);addRect(ui,mx+17,my+17,14,3,c[0],c[1],c[2],1,width_,height_);}
+        addRect(ui,x+cardW-64.0f,y+8.0f,50.0f,3.0f,c[0],c[1],c[2],0.8f,width_,height_);
+    }
+    const std::string footer="TAP A MAP TO START DRIVING";const float footerScale=0.70f;
+    addText(ui,footer,(w-static_cast<float>(footer.size())*6.0f*footerScale)*0.5f,h-17.0f,
+            footerScale,0.68f,0.80f,0.91f,width_,height_);
+    glDisable(GL_DEPTH_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(uiProgram_);glBindVertexArray(uiVertexArray_);glBindBuffer(GL_ARRAY_BUFFER,uiVertexBuffer_);
+    glBufferData(GL_ARRAY_BUFFER,static_cast<GLsizeiptr>(ui.size()*sizeof(UiVertex)),ui.data(),GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES,0,static_cast<GLsizei>(ui.size()));
+    glBindVertexArray(0);glUseProgram(0);glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);
+}
+
 int GLES3Renderer::runControlAt(float x,float y) const noexcept {
     if(!runtimeMode_)return -1;
     const float width=static_cast<float>(width_);
@@ -1296,7 +1380,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         addText(controls,sizeLabel,std::max(sliderLeft+sliderWidth-34.0f,sliderLeft),96.0f,0.72f,
                 0.72f,0.88f,1.0f,width_,height_);
         addRect(controls,w-86.0f,6.0f,78.0f,36.0f,0.52f,0.13f,0.11f,0.96f,width_,height_);
-        addText(controls,"STOP",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
+        addText(controls,"MAPS",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
         const float cy=h-100.0f;
         const float steerRadius=std::clamp(w*0.075f,28.0f,38.0f);
         const float leftX=72.0f,rightX=158.0f;

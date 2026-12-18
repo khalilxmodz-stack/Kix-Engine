@@ -51,6 +51,8 @@ struct AppState {
     bool firstFrameLogged{false};
     bool moveMode{false};
     bool running{false};
+    bool mapPickerVisible{true};
+    int selectedMapIndex{0};
     bool colorPaletteMode{false};
     bool luaScriptFailed{false};
     int steerLeftPointerId{-1};
@@ -478,6 +480,38 @@ void loadSceneModels(android_app* app,AppState& state) {
             KIX_LOGE("MODEL_HAS_TEXTURE_REFERENCES_BUT_NO_DECODED_IMAGES: %s",filePath.c_str());
     }
 }
+bool selectOffroadMap(android_app* app,AppState& state,int mapIndex) {
+    static constexpr std::array<const char*,6> mapAssets={{
+        "maps/map_01_canyon.lua","maps/map_02_alpine.lua","maps/map_03_desert.lua",
+        "maps/map_04_volcano.lua","maps/map_05_forest.lua","maps/map_06_glacier.lua"}};
+    if(!app||mapIndex<0||mapIndex>=static_cast<int>(mapAssets.size()))return false;
+    const std::string source=readAsset(app->activity->assetManager,mapAssets[static_cast<std::size_t>(mapIndex)]);
+    if(source.empty()){KIX_LOGE("MAP_ASSET_MISSING: %s",mapAssets[static_cast<std::size_t>(mapIndex)]);return false;}
+    kix::SceneDocument selectedScene;std::string error;
+    if(!state.lua.loadScene(source,selectedScene,&error)) {
+        KIX_LOGE("MAP_LOAD_FAILED (%s): %s",mapAssets[static_cast<std::size_t>(mapIndex)],error.c_str());return false;
+    }
+    if(std::none_of(selectedScene.objects.begin(),selectedScene.objects.end(),
+                    [](const kix::SceneObjectSpec& object){return object.vehicleEnabled;})) {
+        KIX_LOGE("MAP_HAS_NO_VEHICLE: %s",mapAssets[static_cast<std::size_t>(mapIndex)]);return false;
+    }
+    state.scene=std::move(selectedScene);state.vehicleState=kix::VehicleState{};configureGiantTruck(state);
+    state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
+    state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
+    state.selectedIndex=-1;state.selectedMapIndex=mapIndex;state.moveMode=false;state.colorPaletteMode=false;
+    state.running=true;state.mapPickerVisible=false;
+    state.steerLeftPointerId=-1;state.steerRightPointerId=-1;state.throttlePointerId=-1;
+    state.brakePointerId=-1;state.carScalePointerId=-1;
+    state.steerLeftPressed=false;state.steerRightPressed=false;state.throttlePressed=false;state.brakePressed=false;
+    state.steeringInput=0.0f;state.cameraPointerId=-1;state.runtimeCameraDragging=false;state.pinchDistance=0.0f;
+    state.chaseCameraYaw=0.0f;state.chaseCameraPitch=0.42f;state.chaseCameraDistance=9.5f;state.lastFrameTime=0.0f;
+    loadSceneModels(app,state);state.renderer.setRuntimeMode(true);
+    if(!saveScene(state))KIX_LOGW("MAP_SAVE_FAILED: selected map will still run this session");
+    KIX_LOGI("MAP_SELECTED: index=%d name=%s objects=%zu",mapIndex,state.scene.name.c_str(),
+             static_cast<std::size_t>(state.scene.objects.size()));
+    return true;
+}
+
 float pointerDistance(const AInputEvent* event) {
     if(AMotionEvent_getPointerCount(event)<2) return 0.0f;
     const float dx=AMotionEvent_getX(event,0)-AMotionEvent_getX(event,1);
@@ -611,8 +645,10 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         return;
     }
     if(action==3) {
+        const bool wasRunning=state.running;
         state.running=!state.running;
-        state.renderer.setRuntimeMode(state.running);
+        state.mapPickerVisible=wasRunning;
+        state.renderer.setRuntimeMode(state.running||state.mapPickerVisible);
         if(state.running)state.moveMode=false;
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
@@ -698,6 +734,13 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     const int pointerIndex=(AMotionEvent_getAction(event)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
     const float x=AMotionEvent_getX(event,0),y=AMotionEvent_getY(event,0);
     const int screenWidth=ANativeWindow_getWidth(app->window);
+    if(state->mapPickerVisible) {
+        if(action==AMOTION_EVENT_ACTION_UP) {
+            const int selectedMap=state->renderer.mapPickerIndexAt(x,y);
+            if(selectedMap>=0)selectOffroadMap(app,*state,selectedMap);
+        }
+        return 1;
+    }
     const float viewLeft=static_cast<float>(state->renderer.leftPanelWidth());
     const float viewRight=static_cast<float>(screenWidth-state->renderer.rightPanelWidth());
     const auto releaseRunPointer=[&](int id) {
@@ -1195,16 +1238,17 @@ void android_main(android_app* app) {
                 state.vehicleState.suspensionLength,state.vehicleState.wheelRadius,
                 state.vehicleState.suspensionRestLength,state.vehicleState.wheelScale);
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
-            state.renderer.setRuntimeMode(state.running);
+            state.renderer.setRuntimeMode(state.running||state.mapPickerVisible);
             state.renderer.draw(state.scene,now);
-            state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
-                                         state.running,state.colorPaletteMode,
-                                         state.steerLeftPressed,state.steerRightPressed,
-                                         state.throttlePressed,state.brakePressed,
-                                         state.draggingPrimitive,state.draggedPrimitiveType,
-                                         state.pointerX,state.pointerY,state.smoothedFps,
-                                         currentVehicleScale(state),state.vehicleState.gear,
-                                         state.vehicleState.engineRpm);
+            if(state.mapPickerVisible)state.renderer.drawMapPickerUI();
+            else state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
+                                              state.running,state.colorPaletteMode,
+                                              state.steerLeftPressed,state.steerRightPressed,
+                                              state.throttlePressed,state.brakePressed,
+                                              state.draggingPrimitive,state.draggedPrimitiveType,
+                                              state.pointerX,state.pointerY,state.smoothedFps,
+                                              currentVehicleScale(state),state.vehicleState.gear,
+                                              state.vehicleState.engineRpm);
             if(!state.firstFrameLogged) {
                 KIX_LOGI("KIX_FIRST_FRAME_RENDERED");
                 state.firstFrameLogged=true;

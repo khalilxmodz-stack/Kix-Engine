@@ -579,37 +579,43 @@ void continuousCollisionMove(SceneDocument& scene,SceneObjectSpec& moving,const 
     if(!moving.collisionEnabled||!moving.rigidBody.continuousCollision||invMass(moving)<=0.0f)return;
     const Vector3 delta=end-start;
     const Vector3 extents=half(moving);
-    // Treat the truck as a compact swept chassis volume rather than a sphere
-    // as large as its complete diagonal; the old radius collided with roads early.
+    // Sweep five compact spheres placed at chassis corners and centre.
     const float sweepRadius=moving.vehicleEnabled
-        ?std::max({extents.x*0.82f,extents.y+0.12f,extents.z*0.50f})
+        ?std::max(extents.x*0.72f,extents.y+0.10f)
         :bodySweepRadius(moving);
     const float travel=delta.length();
     const float threshold=std::max(moving.rigidBody.ccdMotionThreshold,
-                                   sweepRadius*(moving.vehicleEnabled?0.14f:0.30f));
+                                   sweepRadius*(moving.vehicleEnabled?0.10f:0.30f));
     if(travel<threshold||sweepRadius<=0.0f)return;
-    float earliest=1.0f;Vector3 hitOutward{};SceneObjectSpec* hitObject=nullptr;
-    for(auto& target:scene.objects) {
-        if(target.id==moving.id||!target.collisionEnabled||invMass(target)>0.0f)continue;
-        float toi=1.0f;Vector3 outward{};
-        // Wheel suspension and the iterative solver handle thin upward-facing road slabs.
-        // Sweeping a large sphere against their end caps creates false walls at ramp joins.
-        if(moving.vehicleEnabled&&target.rigidBody.type==RigidBodyType::Static&&
-           target.rigidBody.shape==CollisionShape::Box) {
-            const Vector3 roadHalf=half(target);
-            if(roadHalf.y<=0.34f&&up(target).y>=0.20f)continue;
-        }
-        if(sweepAgainstStatic(start,delta,sweepRadius,target,toi,outward)&&toi<earliest) {
-            earliest=toi;hitOutward=outward;hitObject=&target;
+    const Quaternion orientation=rotationOf(moving);
+    const float probeX=extents.x*0.28f,probeZ=extents.z*0.60f;
+    const std::array<Vector3,5> localProbes={{
+        {-probeX,0.0f,-probeZ},{probeX,0.0f,-probeZ},
+        {-probeX,0.0f,probeZ},{probeX,0.0f,probeZ},{0.0f,0.0f,0.0f}}};
+    const int probeCount=moving.vehicleEnabled?5:1;
+    float earliest=1.0f;Vector3 hitOutward{},hitProbeStart{};
+    SceneObjectSpec* hitObject=nullptr;
+    for(int probeIndex=0;probeIndex<probeCount;++probeIndex) {
+        const Vector3 probeStart=start+orientation.rotate(
+            moving.vehicleEnabled?localProbes[static_cast<std::size_t>(probeIndex)]:Vector3{});
+        for(auto& target:scene.objects) {
+            if(target.id==moving.id||!target.collisionEnabled||invMass(target)>0.0f)continue;
+            if(moving.vehicleEnabled&&target.rigidBody.type==RigidBodyType::Static&&
+               target.rigidBody.shape==CollisionShape::Box) {
+                const Vector3 roadHalf=half(target);
+                if(roadHalf.y<=0.34f&&up(target).y>=0.20f)continue;
+            }
+            float toi=1.0f;Vector3 outward{};
+            if(sweepAgainstStatic(probeStart,delta,sweepRadius,target,toi,outward)&&toi<earliest) {
+                earliest=toi;hitOutward=outward;hitObject=&target;hitProbeStart=probeStart;
+            }
         }
     }
     if(!hitObject)return;
     const float safeTime=std::max(0.0f,earliest-0.0005f/std::max(travel,0.0005f));
     moving.position=start+delta*safeTime;
-    Contact impact;
-    impact.normal=-hitOutward;
-    impact.point=start+delta*earliest-hitOutward*sweepRadius;
-    impact.depth=0.0f;
+    Contact impact;impact.normal=-hitOutward;
+    impact.point=hitProbeStart+delta*earliest-hitOutward*sweepRadius;impact.depth=0.0f;
     Vector3 targetVelocity=hitObject->rigidBody.type==RigidBodyType::Kinematic?
         hitObject->movePerSecond:Vector3{};
     resolve(moving,*hitObject,velocity,targetVelocity,impact);

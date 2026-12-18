@@ -832,6 +832,27 @@ void testTriangleCityCollisionAndCcd() {
     CHECK(floorScene.objects[1].position.y>0.29f);
 }
 
+
+void testSixOffroadMapAssets() {
+#ifdef KIX_SOURCE_DIR
+    const std::filesystem::path mapDirectory=std::filesystem::path(KIX_SOURCE_DIR)/
+        "app"/"src"/"main"/"assets"/"maps";
+    const std::array<const char*,6> mapFiles={{"map_01_canyon.lua","map_02_alpine.lua",
+        "map_03_desert.lua","map_04_volcano.lua","map_05_forest.lua","map_06_glacier.lua"}};
+    kix::LuaRuntime lua;
+    for(const char* file:mapFiles) {
+        std::ifstream input(mapDirectory/file,std::ios::binary);CHECK(input.good());if(!input.good())continue;
+        std::ostringstream source;source<<input.rdbuf();kix::SceneDocument scene;std::string error;
+        CHECK(lua.loadScene(source.str(),scene,&error));
+        const auto vehicleCount=std::count_if(scene.objects.begin(),scene.objects.end(),
+            [](const kix::SceneObjectSpec& object){return object.vehicleEnabled;});
+        const auto roadCount=std::count_if(scene.objects.begin(),scene.objects.end(),
+            [](const kix::SceneObjectSpec& object){return object.collisionEnabled&&object.rigidBody.type==kix::RigidBodyType::Static;});
+        CHECK(vehicleCount==1);CHECK(roadCount>=5);CHECK(!scene.name.empty());
+    }
+#endif
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -851,6 +872,7 @@ int main() {
     testGlbSkinImporterEndToEnd();
     testSkeletalAnimationPose();
     testTriangleCityCollisionAndCcd();
+    testSixOffroadMapAssets();
     testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";

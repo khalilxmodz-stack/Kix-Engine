@@ -21,6 +21,8 @@ public:
                           float wheelRadius,float suspensionRestLength,float wheelScale) noexcept;
     void setRuntimeMode(bool enabled) noexcept { runtimeMode_=enabled; }
     int runControlAt(float x,float y) const noexcept;
+    int mapPickerIndexAt(float x,float y) const noexcept;
+    void drawMapPickerUI();
     void draw(const SceneDocument& scene,float elapsedSeconds);
     void drawEditorUI(const SceneDocument& scene,int selectedIndex,int activeAxis,
                       bool moveMode,bool running,bool colorPaletteMode,
