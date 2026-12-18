@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <climits>
 #include <cstdint>
 #include <filesystem>
@@ -696,6 +697,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         const cgltf_image& image = data->images[i];
         ImportedImage imported;
         bool ok = false;
+        std::string imageError;
         std::string imageName = image.name ? image.name : ("image_" + std::to_string(i));
         if (image.uri) {
             const std::string uri = image.uri;
@@ -703,20 +705,25 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
             const auto marker = uri.find(prefix);
             if (uri.rfind("data:", 0) == 0 && marker != std::string::npos) {
                 const auto bytes = decodeBase64(uri.substr(marker + prefix.size()));
-                ok = decodeImageMemory(bytes.data(), bytes.size(), imageName, path, imported, error);
+                ok = decodeImageMemory(bytes.data(), bytes.size(), imageName, path, imported, &imageError);
             } else if (uri.rfind("data:", 0) != 0) {
                 const auto imagePath = parent / uri;
-                ok = ModelImporter::loadImage(imagePath.string(), imported, error);
+                ok = ModelImporter::loadImage(imagePath.string(), imported, &imageError);
+                if(!ok) imageName=imagePath.string();
             }
         } else if (image.buffer_view && image.buffer_view->buffer &&
                    image.buffer_view->buffer->data) {
             const auto* bytes = static_cast<const std::uint8_t*>(image.buffer_view->buffer->data) +
                                 image.buffer_view->offset;
-            ok = decodeImageMemory(bytes, image.buffer_view->size, imageName, path, imported, error);
+            ok = decodeImageMemory(bytes, image.buffer_view->size, imageName, path, imported, &imageError);
         }
-        if (ok) parsed.images.push_back(std::move(imported));
-        else {
-            // Keep a stable image-index mapping; missing/unsupported images remain unbound.
+        if (ok) {
+            parsed.images.push_back(std::move(imported));
+        } else {
+            // Keep a stable image-index mapping, but never hide a failed texture import.
+            std::fprintf(stderr,"KIX_GLTF_IMAGE_IMPORT_FAILED: model=%s image=%s reason=%s\n",
+                         path.c_str(),imageName.c_str(),
+                         imageError.empty()?"image has no supported URI or buffer view":imageError.c_str());
             parsed.images.emplace_back();
         }
     }
