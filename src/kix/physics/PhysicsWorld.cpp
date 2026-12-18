@@ -906,6 +906,15 @@ VehicleDynamics::VehicleDynamics(VehicleConfig c) noexcept:config_(c){
     config_.springStrength=std::clamp(c.springStrength,5000.0f,100000.0f);
     config_.damperStrength=std::clamp(c.damperStrength,200.0f,18000.0f);
     config_.tireFriction=std::clamp(c.tireFriction,0.3f,2.5f);
+    config_.corneringStiffness=std::clamp(c.corneringStiffness,1.0f,14.0f);
+    config_.engineForce=std::clamp(c.engineForce,1000.0f,30000.0f);
+    config_.brakeForce=std::clamp(c.brakeForce,1000.0f,40000.0f);
+    config_.maxSteerRadians=std::clamp(c.maxSteerRadians,0.15f,0.85f);
+    config_.steeringResponse=std::clamp(c.steeringResponse,1.0f,18.0f);
+    config_.maxSpeed=std::clamp(c.maxSpeed,8.0f,90.0f);
+    config_.aerodynamicDrag=std::clamp(c.aerodynamicDrag,0.02f,2.0f);
+    config_.rollingResistance=std::clamp(c.rollingResistance,0.0f,500.0f);
+    config_.downforceCoefficient=std::clamp(c.downforceCoefficient,0.0f,8.0f);
 }
 bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleInput& input,VehicleState& state,
                            float delta,float groundY) const noexcept{
@@ -913,13 +922,21 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float dt=std::clamp(delta,0.0f,0.05f);
     const float throttle=std::clamp(input.throttle,-1.0f,1.0f),brake=std::clamp(input.brake,0.0f,1.0f);
     const float hand=std::clamp(input.handbrake,0.0f,1.0f),steer=std::clamp(input.steering,-1.0f,1.0f);
-    state.steeringAngle+=(steer*config_.maxSteerRadians-state.steeringAngle)*(1.0f-std::exp(-config_.steeringResponse*dt));
     body->rigidBody.type=RigidBodyType::Dynamic;body->rigidBody.mass=config_.mass;body->vehicleEnabled=true;
     const Quaternion q=rotationOf(*body);
     const Vector3 chassisUp=q.rotate({0,1,0}).normalized();
+    const Vector3 chassisForward=q.rotate({0,0,-1}).normalized();
+    const Vector3 planarVelocity=state.linearVelocity-
+        chassisUp*Vector3::dot(state.linearVelocity,chassisUp);
+    const float speed=planarVelocity.length();
+    const float forwardSpeed=Vector3::dot(state.linearVelocity,chassisForward);
+    const float steeringFade=1.0f-0.42f*std::clamp(speed/config_.maxSpeed,0.0f,1.0f);
+    const float targetSteering=steer*config_.maxSteerRadians*steeringFade;
+    state.steeringAngle+=(targetSteering-state.steeringAngle)*
+        (1.0f-std::exp(-config_.steeringResponse*dt));
     const Vector3 rayDirection=-chassisUp;
     Vector3 total{0,-9.81f*config_.mass,0},torque{};
-    std::array<float,4> compress{};
+    std::array<float,4> compress{},normalLoad{};
     std::array<Vector3,4> arms{},forward{},right{},contactNormals{};
     std::array<RaycastHit,4> wheelHits{};
     std::array<bool,4> grounded{};
@@ -941,6 +958,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         contactNormals[i]=grounded[i]?wheelHits[i].normal:chassisUp;
         if(!grounded[i])continue;
         const float spring=std::max(0.0f,config_.springStrength*compress[i]+config_.damperStrength*rate);
+        normalLoad[i]=spring;
         const Vector3 springForce=contactNormals[i]*spring;
         total+=springForce;
         torque+=Vector3::cross(wheelHits[i].point-body->position,springForce);
@@ -958,8 +976,26 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float anti=(compress[leftIndex]-compress[rightIndex])*config_.antiRollStrength;
         const Vector3 leftForce=contactNormals[leftIndex]*(-anti);
         const Vector3 rightForce=contactNormals[rightIndex]*anti;
+        normalLoad[leftIndex]=std::max(0.0f,normalLoad[leftIndex]-anti);
+        normalLoad[rightIndex]=std::max(0.0f,normalLoad[rightIndex]+anti);
+        total+=leftForce+rightForce;
         torque+=Vector3::cross(arms[leftIndex],leftForce)+Vector3::cross(arms[rightIndex],rightForce);
     }
+    const int groundedCount=static_cast<int>(std::count(grounded.begin(),grounded.end(),true));
+    if(speed>0.01f) {
+        total-=planarVelocity.normalized()*config_.rollingResistance;
+        total-=planarVelocity*(speed*config_.aerodynamicDrag);
+        const float downforce=std::min(speed*speed*config_.downforceCoefficient,
+                                       config_.mass*9.81f*0.65f);
+        if(groundedCount>0) {
+            total-=chassisUp*downforce;
+            const float wheelShare=downforce/static_cast<float>(groundedCount);
+            for(std::size_t i=0;i<4;++i)if(grounded[i])normalLoad[i]+=wheelShare;
+        }
+    }
+    const float directionSpeed=forwardSpeed*(throttle>=0.0f?1.0f:-1.0f);
+    const float driveFade=std::clamp((config_.maxSpeed-directionSpeed)/
+                                     std::max(config_.maxSpeed*0.22f,0.01f),0.0f,1.0f);
     for(std::size_t i=0;i<4;++i) {
         if(!grounded[i])continue;
         const Vector3 arm=wheelHits[i].point-body->position;
@@ -967,7 +1003,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float longitudinal=Vector3::dot(pointVelocity,forward[i]);
         const float lateral=Vector3::dot(pointVelocity,right[i]);
         const bool driven=i>=2U;
-        float drive=driven?throttle*config_.engineForce*0.5f:0.0f;
+        float drive=driven?throttle*config_.engineForce*0.5f*driveFade:0.0f;
         if(brake>0.0f||hand>0.0f) {
             const float amount=config_.brakeForce*brake*0.25f+
                                (driven?config_.brakeForce*hand*0.45f:0.0f);
@@ -975,8 +1011,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         }
         const float grip=config_.tireFriction*
             (driven?1.0f-hand*(1.0f-config_.handbrakeGrip):1.0f);
-        const float normal=std::max(0.0f,config_.springStrength*compress[i]+
-                                         config_.damperStrength*state.suspensionVelocity[i]);
+        const float normal=normalLoad[i];
         const float limit=grip*normal;
         float side=std::clamp(-lateral*config_.corneringStiffness*config_.mass*0.25f,-limit,limit);
         drive=std::clamp(drive,-limit,limit);
