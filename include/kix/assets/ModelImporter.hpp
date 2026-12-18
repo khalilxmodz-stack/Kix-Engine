@@ -63,10 +63,14 @@ struct ImportedPrimitive {
     std::size_t materialIndex{0};
     int nodeIndex{-1};
     int skinIndex{-1};
+    int vehicleWheelIndex{-1};
+    Vector3 vehicleWheelCenter{};
+    bool vehicleSteeringWheel{false};
 };
 
 struct ImportedModel {
     std::string sourcePath;
+    Matrix4 modelTransform{Matrix4::identity()};
     std::vector<ImportedPrimitive> primitives;
     std::vector<ImportedMaterial> materials;
     std::vector<ImportedImage> images;

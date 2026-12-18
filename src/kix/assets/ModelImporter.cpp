@@ -10,6 +10,7 @@
 #include <climits>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -238,7 +239,7 @@ Vector3 transformNormal(const float* m, const Vector3& n) {
                    m[2] * n.x + m[6] * n.y + m[10] * n.z}.normalized();
 }
 
-bool importGltfPrimitive(const cgltf_primitive& primitive,const float* transform,
+bool importGltfPrimitive(const cgltf_primitive& primitive,
                          int nodeIndex,int skinIndex,std::size_t skinJointCount,
                          ImportedModel& output,std::string* error) {
     if (primitive.type != cgltf_primitive_type_triangles &&
@@ -314,9 +315,9 @@ bool importGltfPrimitive(const cgltf_primitive& primitive,const float* transform
         const float u = uvValues.empty() ? 0.0f : uvValues[i * 2U];
         const float v = uvValues.empty() ? 0.0f : uvValues[i * 2U + 1U];
         Vertex vertex;
-        const bool skinned=skinIndex>=0;
-        vertex.position=skinned?p:transformPoint(transform,p);
-        vertex.normal=skinned?normal.normalized():transformNormal(transform,normal);
+        // Keep glTF vertices mesh-local; the renderer composes the node hierarchy once.
+        vertex.position=p;
+        vertex.normal=normal.normalized();
         vertex.u=u;vertex.v=v;
         if(skinned) {
             float totalWeight=0.0f;
@@ -767,12 +768,9 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
     }
 
     bool importedAny = false;
-    float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
         const cgltf_node& node = data->nodes[n];
         if (!node.mesh) continue;
-        float world[16];
-        cgltf_node_transform_world(&node, world);
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
             const std::size_t before = parsed.primitives.size();
             int skinIndex=-1;
@@ -787,7 +785,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                 skinIndex=static_cast<int>(candidate);
                 skinJointCount=node.skin->joints_count;
             }
-            if (!importGltfPrimitive(node.mesh->primitives[p],world,
+            if (!importGltfPrimitive(node.mesh->primitives[p],
                                      skinIndex>=0?static_cast<int>(n):-1,skinIndex,skinJointCount,
                                      parsed,error)) {
                 freeData();
@@ -809,7 +807,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         for (cgltf_size m = 0; m < data->meshes_count; ++m) {
             for (cgltf_size p = 0; p < data->meshes[m].primitives_count; ++p) {
                 const std::size_t before = parsed.primitives.size();
-                if (!importGltfPrimitive(data->meshes[m].primitives[p],identity,-1,-1,0U,parsed,error)) {
+                if (!importGltfPrimitive(data->meshes[m].primitives[p],-1,-1,0U,parsed,error)) {
                     freeData();
                     return false;
                 }
@@ -830,10 +828,8 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         return false;
     }
 
-    // Merge static glTF submeshes by material before GPU upload. Large vehicle assets
-    // often contain thousands of tiny wheel/body meshes; one VAO/VBO/EBO per piece
-    // can exhaust mobile GLES drivers. Positions are already baked into each primitive
-    // for unskinned nodes, so merging is safe when material/node/skin all match.
+    // Merge glTF submeshes by material/node/skin before GPU upload to reduce
+    // mobile draw calls while preserving the full node hierarchy for rendering.
     const std::size_t originalPrimitiveCount=parsed.primitives.size();
     using PrimitiveKey=std::array<std::size_t,3>;
     std::map<PrimitiveKey,std::size_t> mergedLookup;
@@ -871,41 +867,131 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
     }
     parsed.primitives=std::move(compacted);
 
-    // The Sketchfab Offroad Car is authored in a sub-metre coordinate system.
-    // Normalize its imported static geometry to a realistic ~3 m vehicle and center
-    // it on the rigid-body origin so the wheel suspension and collider line up.
+    // The Sketchfab Offroad Car uses a diagonal local forward axis and metre fractions.
+    // Build its full node hierarchy, then apply one global correction matrix to the
+    // entire model: center it, align the front to engine -Z, and scale to road-car size.
     if (lower(path).find("new_car") != std::string::npos && parsed.skins.empty()) {
+        std::vector<std::vector<std::size_t>> children(parsed.nodes.size());
+        for(std::size_t i=0;i<parsed.nodes.size();++i) {
+            const int parentIndex=parsed.nodes[i].parentIndex;
+            if(parentIndex>=0&&static_cast<std::size_t>(parentIndex)<children.size())
+                children[static_cast<std::size_t>(parentIndex)].push_back(i);
+        }
+        std::vector<Matrix4> nodeWorld(parsed.nodes.size(),Matrix4::identity());
+        std::vector<unsigned char> visitState(parsed.nodes.size(),0U);
+        std::function<void(std::size_t)> buildWorld=[&](std::size_t index) {
+            if(index>=parsed.nodes.size()||visitState[index]==2U)return;
+            if(visitState[index]==1U)return;
+            visitState[index]=1U;
+            const int parentIndex=parsed.nodes[index].parentIndex;
+            if(parentIndex>=0&&static_cast<std::size_t>(parentIndex)<parsed.nodes.size()) {
+                const std::size_t parent=static_cast<std::size_t>(parentIndex);
+                buildWorld(parent);
+                nodeWorld[index]=nodeWorld[parent]*parsed.nodes[index].matrix;
+            } else nodeWorld[index]=parsed.nodes[index].matrix;
+            visitState[index]=2U;
+        };
+        for(std::size_t i=0;i<parsed.nodes.size();++i)buildWorld(i);
+
         Vector3 minimum{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
                         std::numeric_limits<float>::max()};
         Vector3 maximum{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
                         -std::numeric_limits<float>::max()};
         bool hasBounds=false;
-        for (const auto& primitive : parsed.primitives) {
-            for (const auto& vertex : primitive.mesh.vertices) {
-                const Vector3& p=vertex.position;
-                if (!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)) continue;
-                minimum.x=std::min(minimum.x,p.x); minimum.y=std::min(minimum.y,p.y);
-                minimum.z=std::min(minimum.z,p.z); maximum.x=std::max(maximum.x,p.x);
-                maximum.y=std::max(maximum.y,p.y); maximum.z=std::max(maximum.z,p.z);
+        for(const auto& primitive:parsed.primitives) {
+            const Matrix4 node=primitive.nodeIndex>=0&&
+                static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()
+                ?nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:Matrix4::identity();
+            for(const auto& vertex:primitive.mesh.vertices) {
+                const Vector3 p=node.transformPoint(vertex.position);
+                if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))continue;
+                minimum.x=std::min(minimum.x,p.x);minimum.y=std::min(minimum.y,p.y);
+                minimum.z=std::min(minimum.z,p.z);maximum.x=std::max(maximum.x,p.x);
+                maximum.y=std::max(maximum.y,p.y);maximum.z=std::max(maximum.z,p.z);
                 hasBounds=true;
             }
         }
-        if (hasBounds) {
+        if(hasBounds) {
             const Vector3 center{(minimum.x+maximum.x)*0.5f,
                                  (minimum.y+maximum.y)*0.5f,
                                  (minimum.z+maximum.z)*0.5f};
             constexpr float vehicleAssetScale=3.3f;
-            for (auto& primitive : parsed.primitives) {
-                for (auto& vertex : primitive.mesh.vertices) {
-                    vertex.position.x=(vertex.position.x-center.x)*vehicleAssetScale;
-                    vertex.position.y=(vertex.position.y-center.y)*vehicleAssetScale;
-                    vertex.position.z=(vertex.position.z-center.z)*vehicleAssetScale;
+            constexpr float vehicleYawDegrees=-138.0f;
+            const Matrix4 centerOrigin=Matrix4::translation({-center.x,-center.y,-center.z});
+            const Matrix4 align=Matrix4::rotation(Quaternion::fromEulerRadians(
+                {0.0f,vehicleYawDegrees*3.1415926535f/180.0f,0.0f}));
+            parsed.modelTransform=Matrix4::scaling({vehicleAssetScale,vehicleAssetScale,vehicleAssetScale})*
+                                  align*centerOrigin;
+
+            // Detect four wheel assemblies structurally (four siblings, each with
+            // three material sub-parts) instead of hard-coding generated node names.
+            std::vector<std::size_t> wheelRoots;
+            for(std::size_t parent=0;parent<children.size();++parent) {
+                if(children[parent].size()!=4U)continue;
+                bool fourWheels=true;
+                for(const std::size_t wheelRoot:children[parent]) {
+                    if(children[wheelRoot].size()!=3U) { fourWheels=false;break; }
+                    for(const std::size_t partNode:children[wheelRoot]) {
+                        if(children[partNode].size()!=1U) { fourWheels=false;break; }
+                        const std::size_t meshNode=children[partNode].front();
+                        const bool hasMesh=std::any_of(parsed.primitives.begin(),parsed.primitives.end(),
+                            [&](const ImportedPrimitive& primitive) {
+                                return primitive.nodeIndex==static_cast<int>(meshNode);
+                            });
+                        if(!hasMesh) { fourWheels=false;break; }
+                    }
+                    if(!fourWheels)break;
                 }
+                if(fourWheels) { wheelRoots=children[parent];break; }
+            }
+
+            int wheelIndex=0;
+            for(const std::size_t wheelRoot:wheelRoots) {
+                std::vector<std::size_t> subtree;
+                std::function<void(std::size_t)> collect=[&](std::size_t index) {
+                    subtree.push_back(index);
+                    for(const std::size_t child:children[index])collect(child);
+                };
+                collect(wheelRoot);
+                Vector3 wheelMin{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
+                                 std::numeric_limits<float>::max()};
+                Vector3 wheelMax{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
+                                 -std::numeric_limits<float>::max()};
+                bool wheelBounds=false;
+                for(auto& primitive:parsed.primitives) {
+                    if(primitive.nodeIndex<0||
+                       std::find(subtree.begin(),subtree.end(),
+                                 static_cast<std::size_t>(primitive.nodeIndex))==subtree.end())continue;
+                    const Matrix4 node=nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)];
+                    for(const auto& vertex:primitive.mesh.vertices) {
+                        const Vector3 p=parsed.modelTransform.transformPoint(
+                            node.transformPoint(vertex.position));
+                        wheelMin.x=std::min(wheelMin.x,p.x);wheelMin.y=std::min(wheelMin.y,p.y);
+                        wheelMin.z=std::min(wheelMin.z,p.z);wheelMax.x=std::max(wheelMax.x,p.x);
+                        wheelMax.y=std::max(wheelMax.y,p.y);wheelMax.z=std::max(wheelMax.z,p.z);
+                        wheelBounds=true;
+                    }
+                }
+                if(!wheelBounds)continue;
+                const Vector3 wheelCenter{(wheelMin.x+wheelMax.x)*0.5f,
+                                          (wheelMin.y+wheelMax.y)*0.5f,
+                                          (wheelMin.z+wheelMax.z)*0.5f};
+                const bool frontWheel=wheelCenter.z<0.0f;
+                for(auto& primitive:parsed.primitives) {
+                    if(primitive.nodeIndex<0||
+                       std::find(subtree.begin(),subtree.end(),
+                                 static_cast<std::size_t>(primitive.nodeIndex))==subtree.end())continue;
+                    primitive.vehicleWheelIndex=wheelIndex;
+                    primitive.vehicleWheelCenter=wheelCenter;
+                    primitive.vehicleSteeringWheel=frontWheel;
+                }
+                ++wheelIndex;
             }
             std::fprintf(stderr,
-                "KIX_OFFROAD_CAR_NORMALIZED: scale=%.1f size=(%.2f,%.2f,%.2f) centered=yes\\n",
-                vehicleAssetScale,(maximum.x-minimum.x)*vehicleAssetScale,
-                (maximum.y-minimum.y)*vehicleAssetScale,(maximum.z-minimum.z)*vehicleAssetScale);
+                "KIX_OFFROAD_CAR_NORMALIZED: scale=%.1f yaw=%.1f size=(%.2f,%.2f,%.2f) wheelAssemblies=%d\\n",
+                vehicleAssetScale,vehicleYawDegrees,
+                (maximum.x-minimum.x)*vehicleAssetScale,(maximum.y-minimum.y)*vehicleAssetScale,
+                (maximum.z-minimum.z)*vehicleAssetScale,wheelIndex);
         }
     }
     std::fprintf(stderr,"KIX_GLTF_PRIMITIVE_COMPACTION: model=%s before=%zu after=%zu materials=%zu\\n",
