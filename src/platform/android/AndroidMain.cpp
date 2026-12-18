@@ -229,7 +229,7 @@ void installBundledModels(android_app* app) {
     const std::string root=external&&*external?external:(internal?internal:"");
     if(root.empty())return;
     std::size_t copied=0;
-    const std::string manifest=readAsset(app->activity->assetManager,"bomb/.asset_manifest.txt");
+    const std::string manifest=readAsset(app->activity->assetManager,"bomb/asset_manifest.txt");
     bool ok=!manifest.empty();
     if(ok) {
         std::istringstream entries(manifest);
