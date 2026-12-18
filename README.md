@@ -31,7 +31,7 @@ Current reflections use a generated studio cubemap for image-based lighting plus
 
 ## Animation notes
 
-OBJ/glTF static geometry and glTF skinning/animation clips are supported. The city, BMW and NPC models supplied in `kixEngine.zip` are unpacked into the Android APK at build time, and their referenced textures, buffers and original license files are copied beside the models at first launch.
+OBJ/glTF static geometry and glTF skinning/animation clips are supported. The city, BMW and NPC models live in `bomb/`; the import workflow moves them out of the original ZIP while preserving every buffer, texture and original license file. Their assets are packaged into the Android APK and copied beside the models at first launch.
 
 ## Model and scene data
 
@@ -70,9 +70,9 @@ CI success is necessary but does not replace physical-device testing across the 
 
 ## Android vehicle test runtime
 
-The default Android scene loads the bundled city, BMW M3 Touring and pedestrian NPC. Press RUN to enter the driving view with a left steering stick and separate GAS/BRAKE touch buttons on the right. The controls support simultaneous multi-touch and use hold-to-accelerate/brake; releasing a button immediately releases its input. The vehicle dynamics owns chassis integration while PhysicsWorld resolves contacts with city surfaces and other rigid bodies.
+The default Android scene loads the bundled city, BMW M3 Touring and pedestrian NPC. Press RUN to enter the driving view with left/right steering arrow buttons and separate ACCEL/BRAKE touch buttons. The controls support simultaneous multi-touch and use hold-to-accelerate/brake/steer; releasing a button immediately releases its input. No gameplay key-map system is used. The vehicle dynamics owns chassis integration while PhysicsWorld resolves contacts with city surfaces and other rigid bodies.
 
-The NPC uses a dynamic capsule collider and continuous collision detection. Impacts impart angular/linear motion; after the impact hold interval, a damped upright recovery torque is applied. This is a whole-character physics knockdown, not an articulated per-joint ragdoll solver.
+The NPC uses a dynamic capsule collider and continuous collision detection. Impact strength and direction scale the stumble or knockdown angular impulse and recovery delay; after the impact hold interval, a damped upright recovery torque is applied. This is a whole-character physics knockdown, not an articulated per-joint ragdoll solver.
 
 
 ## Dynamic vehicle reflections
