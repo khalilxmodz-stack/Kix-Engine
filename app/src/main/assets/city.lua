@@ -6,13 +6,17 @@ local function road(name,x,y,z,sx,sy,sz,rx,ry,rz,r,g,b,grip)
   body={type="static",shape="box",friction=grip or 1.02,restitution=0,linear_damping=0,angular_damping=0,use_gravity=false}}
 end
 local function prop(name,kind,x,y,z,sx,sy,sz,r,g,b)
- return {type=kind,name=name,position={x=x,y=y,z=z},scale={x=sx,y=sy,z=sz},
+ local object={type=kind,name=name,position={x=x,y=y,z=z},scale={x=sx,y=sy,z=sz},
   color={x=r,y=g,z=b},roughness=0.88,metallic=0,collision=false}
+ scene.objects[#scene.objects+1]=object
+ return object
 end
 local function building(name,x,z,sx,sy,sz,r,g,b)
- return {type="cube",name=name,position={x=x,y=sy,z=z},scale={x=sx,y=sy,z=sz},
+ local object={type="cube",name=name,position={x=x,y=sy,z=z},scale={x=sx,y=sy,z=sz},
   color={x=r,y=g,z=b},roughness=0.83,metallic=0.06,collision=true,
   body={type="static",shape="box",friction=0.78,restitution=0,linear_damping=0,angular_damping=0,use_gravity=false}}
+ scene.objects[#scene.objects+1]=object
+ return object
 end
 local function tree(name,x,z,size)
  prop(name.." TRUNK","cylinder",x,size*0.75,z,size*0.17,size*0.75,size*0.17,0.30,0.19,0.10)
@@ -28,7 +32,7 @@ local function curvedRoad(name,cx,cz,radius,startAngle,endAngle,segments,width,g
   local mid=(a0+a1)*0.5
   local x=cx+radius*math.cos(mid)
   local z=cz+radius*math.sin(mid)
-  road(name.." "..i,x,0.02,z,width,0.12,radius*math.abs(a1-a0)*0.62,0,-mid*57.2957795,0,r,g,b,grip)
+  scene.objects[#scene.objects+1]=road(name.." "..i,x,0.02,z,width,0.12,radius*math.abs(a1-a0)*0.62,0,-mid*57.2957795,0,r,g,b,grip)
  end
 end
 scene={name="Kix Metro City",skybox=true,
@@ -65,14 +69,15 @@ scene={name="Kix Metro City",skybox=true,
   road("EXPRESSWAY PIER 03",65,2.8,0,2.2,2.8,2.2,0,0,0,0.37,0.40,0.43),
   road("EXPRESSWAY PIER 04",130,2.8,0,2.2,2.8,2.2,0,0,0,0.37,0.40,0.43),
   -- Four broad curved bypasses assembled from short, collision-aligned sections.
-  curvedRoad("RIVERSIDE CURVE",235,95,48,3.14159265,4.71238898,8,7.0,0.95,0.13,0.16,0.19),
-  curvedRoad("HARBOR CURVE",235,-95,48,1.57079633,3.14159265,8,7.0,0.95,0.13,0.16,0.19),
-  curvedRoad("OLD TOWN CURVE",-235,95,48,0,1.57079633,8,7.0,0.95,0.13,0.16,0.19),
-  curvedRoad("SOUTH QUARTER CURVE",-235,-95,48,-1.57079633,0,8,7.0,0.95,0.13,0.16,0.19),
   road("CENTRAL MEDIAN",0,0.08,0,0.16,0.025,225,0,0,0,0.96,0.73,0.19,0.75),
   road("NORTH MEDIAN",0,0.08,90,0.13,0.025,215,0,0,0,0.96,0.73,0.19,0.75),
   road("SOUTH MEDIAN",0,0.08,-90,0.13,0.025,215,0,0,0,0.96,0.73,0.19,0.75)
  }}
+-- Add outer ring curves after the scene object list exists, preserving all 8 short ramp segments.
+curvedRoad("RIVERSIDE CURVE",235,95,48,3.14159265,4.71238898,4,7.0,0.95,0.13,0.16,0.19)
+curvedRoad("HARBOR CURVE",235,-95,48,1.57079633,3.14159265,4,7.0,0.95,0.13,0.16,0.19)
+curvedRoad("OLD TOWN CURVE",-235,95,48,0,1.57079633,4,7.0,0.95,0.13,0.16,0.19)
+curvedRoad("SOUTH QUARTER CURVE",-235,-95,48,-1.57079633,0,4,7.0,0.95,0.13,0.16,0.19)
 -- Four varied districts arranged around a downtown core.
 for ix=-2,1 do
  for iz=-2,1 do
@@ -87,7 +92,7 @@ for ix=-2,1 do
   elseif industrial then colors={{0.47,0.37,0.26},{0.53,0.48,0.39},{0.31,0.37,0.40}}
   elseif residential then colors={{0.70,0.53,0.37},{0.66,0.65,0.56},{0.43,0.54,0.49}}
   else colors={{0.49,0.56,0.62},{0.64,0.65,0.61},{0.36,0.43,0.48}} end
-  local count=downtown and 4 or 3
+  local count=downtown and 3 or 2
   for k=1,count do
    local ox=(k==1 or k==3) and -18 or 18
    local oz=(k<=2) and -17 or 17
@@ -108,7 +113,7 @@ building("FREIGHT DEPOT",135,-135,19,7,13,0.43,0.38,0.31)
 building("CAR WORKSHOP",205,120,15,8,12,0.38,0.43,0.46)
 building("HARBOR WAREHOUSE",250,35,20,8,14,0.46,0.40,0.32)
 prop("CITY PARK LAWN","plane",-135,0,135,37,0.2,37,0.17,0.37,0.19)
-for i=0,5 do tree("PARK TREE "..i,-160+(i%3)*22,112+math.floor(i/3)*30,4.0) end
+for i=0,3 do tree("PARK TREE "..i,-160+(i%2)*34,112+math.floor(i/2)*40,4.0) end
 prop("HARBOR WATER","plane",278,-0.15,-75,48,0.15,115,0.12,0.34,0.48)
 prop("HARBOR PIER","cube",250,0.22,-75,20,0.30,52,0.42,0.34,0.25)
 prop("CITY STADIUM","cylinder",260,0,-175,28,5,25,0.28,0.34,0.39)
@@ -119,16 +124,19 @@ for i=0,5 do
  prop("STREET LIGHT HEAD "..i,"cube",-180+i*72,6.65,12,0.75,0.12,0.25,0.95,0.83,0.56)
 end
 -- High-contrast lane markings and crosswalks.
-for i=0,19 do
- mark("MAIN AVENUE DASH "..i,0,0.075,-210+i*22,0.16,0.025,5.2,0.94,0.91,0.78)
- mark("NORTH BOULEVARD DASH "..i,0,0.075,-120+i*22,0.14,0.025,4.2,0.91,0.90,0.82)
- mark("SOUTH BOULEVARD DASH "..i,0,0.075,-300+i*22,0.14,0.025,4.2,0.91,0.90,0.82)
+for i=0,7 do
+ local along=-192+i*55
+ mark("MAIN AVENUE DASH "..i,0,0.075,along,0.16,0.025,5.2,0.94,0.91,0.78)
+ mark("NORTH BOULEVARD DASH "..i,along,0.075,90,5.2,0.025,0.14,0.91,0.90,0.82)
+ mark("SOUTH BOULEVARD DASH "..i,along,0.075,-90,5.2,0.025,0.14,0.91,0.90,0.82)
 end
-for i=0,8 do
- mark("MAIN AVENUE STOP BAR "..i,-6.2,0.075,-180+i*45,0.10,0.025,2.4,0.95,0.94,0.88)
- mark("MAIN AVENUE STOP BAR RIGHT "..i,6.2,0.075,-180+i*45,0.10,0.025,2.4,0.95,0.94,0.88)
+for i=0,3 do
+ local along=-135+i*90
+ mark("MAIN AVENUE STOP BAR "..i,0,0.075,along,2.4,0.025,0.10,0.95,0.94,0.88)
 end
-for i=0,10 do mark("PEDESTRIAN CROSSWALK "..i,-9+i*1.8,0.075,90,0.62,0.025,3.0,0.92,0.92,0.87) end
+for i=0,6 do
+ mark("PEDESTRIAN CROSSWALK "..i,-5.4+i*1.8,0.075,90,0.62,0.025,3.0,0.92,0.92,0.87)
+end
 mark("CITY DISTRICT ENTRY STRIPE",0,0.09,180,6.0,0.035,0.55,0.96,0.72,0.18)
 -- Ambient traffic: low-poly collision bodies with separate dark glass roofs.
 local trafficColors={{0.78,0.12,0.08},{0.10,0.36,0.72},{0.82,0.78,0.64},{0.16,0.20,0.24},
