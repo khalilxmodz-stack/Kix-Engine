@@ -979,7 +979,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
             }
         } else {
             if(object.vehicleEnabled) {
-                Material paint;paint.baseColor={0.12f,0.30f,0.52f};paint.roughness=0.24f;paint.metallic=0.58f;
+                Material paint;paint.baseColor={0.80f,0.20f,0.055f};paint.roughness=0.28f;paint.metallic=0.52f;
                 Material glass;glass.baseColor={0.035f,0.075f,0.11f};glass.roughness=0.12f;glass.metallic=0.30f;
                 Material rubber;rubber.baseColor={0.018f,0.022f,0.028f};rubber.roughness=0.96f;rubber.metallic=0.0f;
                 const auto drawFallbackPart=[&](std::size_t meshIndex,const Material& material,
@@ -991,8 +991,8 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     drawPart(meshes_[meshIndex],material,0,model,projection_*view*model,nullptr);
                 };
                 Material trim;trim.baseColor={0.055f,0.075f,0.095f};trim.roughness=0.62f;trim.metallic=0.32f;
-                Material glass;glass.baseColor={0.025f,0.055f,0.075f};glass.roughness=0.10f;glass.metallic=0.24f;
-                Material rubber;rubber.baseColor={0.012f,0.015f,0.020f};rubber.roughness=0.98f;rubber.metallic=0.0f;
+                glass.baseColor={0.025f,0.055f,0.075f};glass.roughness=0.10f;glass.metallic=0.24f;
+                rubber.baseColor={0.012f,0.015f,0.020f};rubber.roughness=0.98f;rubber.metallic=0.0f;
                 Material rim;rim.baseColor={0.42f,0.49f,0.56f};rim.roughness=0.26f;rim.metallic=0.88f;
                 Material headlamp;headlamp.baseColor={0.92f,0.95f,1.0f};headlamp.roughness=0.16f;headlamp.metallic=0.12f;
                 Material tailLamp;tailLamp.baseColor={0.85f,0.035f,0.025f};tailLamp.roughness=0.22f;tailLamp.metallic=0.08f;
