@@ -799,13 +799,22 @@ bool GLES3Renderer::initialize(std::string* error) {
     return true;
 }
 
-void GLES3Renderer::setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds) noexcept {
+void GLES3Renderer::setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds,
+                                     const std::array<float,4>& suspensionLength,
+                                     float wheelRadius,float suspensionRestLength,float wheelScale) noexcept {
     if(!std::isfinite(forwardSpeed)||!std::isfinite(steeringAngle)||
-       !std::isfinite(deltaSeconds)||deltaSeconds<0.0f)return;
+       !std::isfinite(deltaSeconds)||deltaSeconds<0.0f||
+       !std::isfinite(wheelRadius)||!std::isfinite(suspensionRestLength)||
+       !std::isfinite(wheelScale))return;
     const float dt=std::clamp(deltaSeconds,0.0f,0.05f);
+    const float safeScale=std::clamp(wheelScale,0.25f,3.0f);
     vehicleWheelSpinRadians_=std::remainder(
-        vehicleWheelSpinRadians_+forwardSpeed/0.40f*dt,6.28318530718f);
+        vehicleWheelSpinRadians_+forwardSpeed/std::max(wheelRadius,0.12f)*dt,6.28318530718f);
     vehicleSteeringAngle_=std::clamp(steeringAngle,-0.62f,0.62f);
+    vehicleWheelRadius_=std::clamp(wheelRadius/safeScale,0.12f,0.90f);
+    vehicleSuspensionRestLength_=std::clamp(suspensionRestLength/safeScale,0.05f,1.0f);
+    for(std::size_t i=0;i<vehicleSuspensionCompression_.size();++i)
+        vehicleSuspensionCompression_[i]=std::clamp(suspensionLength[i]/safeScale,0.0f,0.75f);
 }
 
 void GLES3Renderer::resize(int width,int height) {
@@ -981,15 +990,45 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                                         Matrix4::rotation(rotation)*Matrix4::scaling(scale);
                     drawPart(meshes_[meshIndex],material,0,model,projection_*view*model,nullptr);
                 };
-                // Body, roof, bonnet, rear and four visible wheels.
-                drawFallbackPart(0,paint,{0.0f,0.48f,0.0f},{0.96f,0.34f,2.12f});
-                drawFallbackPart(0,paint,{0.0f,0.92f,-0.18f},{0.78f,0.43f,1.02f});
-                drawFallbackPart(0,paint,{0.0f,0.62f,-1.48f},{0.91f,0.17f,0.58f});
-                drawFallbackPart(0,paint,{0.0f,0.55f,1.88f},{0.90f,0.18f,0.36f});
-                const Quaternion wheelRotation=Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f});
-                for(float xSide:{-0.93f,0.93f})for(float zSide:{-1.35f,1.35f})
-                    drawFallbackPart(3,rubber,{xSide,0.31f,zSide},{0.34f,0.34f,0.17f},wheelRotation);
-                drawFallbackPart(0,glass,{0.0f,0.92f,-0.12f},{0.72f,0.025f,0.88f});
+                Material trim;trim.baseColor={0.055f,0.075f,0.095f};trim.roughness=0.62f;trim.metallic=0.32f;
+                Material glass;glass.baseColor={0.025f,0.055f,0.075f};glass.roughness=0.10f;glass.metallic=0.24f;
+                Material rubber;rubber.baseColor={0.012f,0.015f,0.020f};rubber.roughness=0.98f;rubber.metallic=0.0f;
+                Material rim;rim.baseColor={0.42f,0.49f,0.56f};rim.roughness=0.26f;rim.metallic=0.88f;
+                Material headlamp;headlamp.baseColor={0.92f,0.95f,1.0f};headlamp.roughness=0.16f;headlamp.metallic=0.12f;
+                Material tailLamp;tailLamp.baseColor={0.85f,0.035f,0.025f};tailLamp.roughness=0.22f;tailLamp.metallic=0.08f;
+                // A complete truck built only from engine-generated cubes and cylinders.
+                drawFallbackPart(0,paint,{0.0f,0.27f,0.0f},{1.16f,0.30f,2.18f});
+                drawFallbackPart(0,paint,{0.0f,0.60f,-1.42f},{1.12f,0.18f,0.72f});
+                drawFallbackPart(0,paint,{0.0f,0.63f,1.43f},{1.08f,0.17f,0.62f});
+                drawFallbackPart(0,paint,{0.0f,0.91f,-0.18f},{0.88f,0.43f,0.96f});
+                drawFallbackPart(0,glass,{0.0f,1.00f,-0.70f},{0.73f,0.27f,0.035f});
+                drawFallbackPart(0,glass,{-0.895f,1.00f,-0.18f},{0.025f,0.27f,0.62f});
+                drawFallbackPart(0,glass,{0.895f,1.00f,-0.18f},{0.025f,0.27f,0.62f});
+                drawFallbackPart(0,trim,{0.0f,0.49f,-2.23f},{1.17f,0.16f,0.12f});
+                drawFallbackPart(0,trim,{0.0f,0.48f,2.23f},{1.12f,0.15f,0.12f});
+                drawFallbackPart(0,trim,{0.0f,0.55f,-2.205f},{0.46f,0.17f,0.035f});
+                for(float side:{-0.82f,0.82f}) {
+                    drawFallbackPart(0,headlamp,{side,0.69f,-2.18f},{0.17f,0.10f,0.035f});
+                    drawFallbackPart(0,tailLamp,{side,0.61f,2.18f},{0.15f,0.10f,0.035f});
+                    drawFallbackPart(0,trim,{side,0.83f,0.12f},{0.055f,0.035f,0.54f});
+                }
+                const float tireRadius=vehicleWheelRadius_,tireWidth=0.29f;
+                for(std::size_t wheel=0;wheel<4;++wheel) {
+                    const float side=(wheel%2U==0U)?-1.0f:1.0f;
+                    const float xSide=side*1.30f,zSide=(wheel<2U)?-1.64f:1.64f;
+                    const float wheelY=-0.50f-vehicleSuspensionRestLength_+
+                                       vehicleSuspensionCompression_[wheel];
+                    const float steer=wheel<2U?vehicleSteeringAngle_:0.0f;
+                    const Quaternion wheelRotation=
+                        Quaternion::fromEulerRadians({0.0f,steer,0.0f})*
+                        Quaternion::fromEulerRadians({0.0f,vehicleWheelSpinRadians_,0.0f})*
+                        Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f});
+                    drawFallbackPart(3,rubber,{xSide,wheelY,zSide},{tireRadius,tireWidth,tireRadius},wheelRotation);
+                    drawFallbackPart(3,rim,{xSide+side*tireWidth*0.56f,wheelY,zSide},
+                                     {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
+                    drawFallbackPart(3,trim,{xSide+side*tireWidth*0.72f,wheelY,zSide},
+                                     {tireRadius*0.15f,0.065f,tireRadius*0.15f},wheelRotation);
+                }
             } else {
                 const Matrix4 mvp=projection_*view*objectModel;
                 const std::size_t i=static_cast<std::size_t>(object.type);
@@ -1142,7 +1181,8 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
                                  bool moveMode,bool running,bool colorPaletteMode,
                                  bool steerLeftPressed,bool steerRightPressed,
                                  bool throttlePressed,bool brakePressed,
-                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale) {
+                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale,
+                                 int vehicleGear,float engineRpm) {
     if(!uiProgram_||!uiVertexArray_) return;
     if(running) {
         std::vector<UiVertex> controls;
@@ -1153,6 +1193,12 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         char fpsLabel[24]{};
         std::snprintf(fpsLabel,sizeof(fpsLabel),"FPS %.0f",static_cast<double>(std::max(0.0f,fps)));
         addText(controls,fpsLabel,112.0f,19.0f,1.0f,0.45f,0.92f,0.66f,width_,height_);
+        char gearLabel[20]{},rpmLabel[24]{};
+        std::snprintf(gearLabel,sizeof(gearLabel),"GEAR %d",std::clamp(vehicleGear,1,6));
+        std::snprintf(rpmLabel,sizeof(rpmLabel),"RPM %.0f",
+                      static_cast<double>(std::clamp(engineRpm,0.0f,10000.0f)));
+        addText(controls,gearLabel,190.0f,19.0f,0.95f,0.98f,0.72f,0.30f,width_,height_);
+        addText(controls,rpmLabel,260.0f,19.0f,0.88f,0.76f,0.86f,0.96f,width_,height_);
         const float sliderLeft=62.0f,sliderRight=std::max(sliderLeft+20.0f,w-72.0f);
         const float sliderT=std::clamp((carScale-0.65f)/0.95f,0.0f,1.0f);
         const float sliderY=78.0f,sliderWidth=sliderRight-sliderLeft;

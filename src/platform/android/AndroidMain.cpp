@@ -58,6 +58,11 @@ struct AppState {
     int throttlePointerId{-1};
     int brakePointerId{-1};
     int carScalePointerId{-1};
+    int cameraPointerId{-1};
+    bool runtimeCameraDragging{false};
+    float chaseCameraYaw{0.0f};
+    float chaseCameraPitch{0.42f};
+    float chaseCameraDistance{9.5f};
     bool steerLeftPressed{false};
     bool steerRightPressed{false};
     bool throttlePressed{false};
@@ -143,6 +148,36 @@ void updateVehicleScaleFromTouch(AppState& state,float x,float screenWidth) noex
         changed=true;
     }
     if(changed)state.vehicleState.suspensionInitialized=false;
+}
+
+void configureGiantTruck(AppState& state) noexcept {
+    kix::VehicleConfig config;
+    config.mass=2400.0f;config.wheelRadius=0.72f;
+    config.suspensionRestLength=0.48f;config.suspensionTravel=0.42f;
+    config.springStrength=82000.0f;config.damperStrength=12500.0f;
+    config.antiRollStrength=24500.0f;config.bumpStopStrength=340000.0f;
+    config.tireFriction=1.42f;config.corneringStiffness=8.4f;
+    config.engineForce=28500.0f;config.brakeForce=36000.0f;
+    config.handbrakeGrip=0.22f;config.maxSteerRadians=0.46f;config.steeringResponse=6.8f;
+    config.uprightStrength=10.5f;config.uprightDamping=5.4f;config.maxBodyTiltDegrees=31.0f;
+    config.maxSpeed=42.0f;config.aerodynamicDrag=0.39f;config.rollingResistance=72.0f;
+    config.downforceCoefficient=0.78f;config.raycastStartOffset=0.12f;
+    config.wheelOffsets={{
+        {-1.30f,-0.50f,-1.64f},{1.30f,-0.50f,-1.64f},
+        {-1.30f,-0.50f,1.64f},{1.30f,-0.50f,1.64f}}};
+    state.vehicle=kix::VehicleDynamics(config);
+    state.vehicleState.wheelRadius=config.wheelRadius;
+    state.vehicleState.suspensionRestLength=config.suspensionRestLength;
+    state.vehicleState.wheelScale=1.0f;
+    for(auto& object:state.scene.objects)if(object.vehicleEnabled) {
+        object.colliderHalfExtents={1.28f,0.60f,2.12f};
+        object.rigidBody.type=kix::RigidBodyType::Dynamic;
+        object.rigidBody.shape=kix::CollisionShape::Box;
+        object.rigidBody.mass=config.mass;object.rigidBody.friction=1.34f;
+        object.rigidBody.restitution=0.08f;object.rigidBody.linearDamping=0.025f;
+        object.rigidBody.angularDamping=0.14f;object.rigidBody.useGravity=true;
+        object.rigidBody.continuousCollision=true;object.rigidBody.ccdMotionThreshold=0.10f;
+    }
 }
 
 bool copyBundledAssetTree(AAssetManager* manager,const std::string& assetDirectory,
@@ -320,27 +355,14 @@ void loadSceneModels(android_app* app,AppState& state) {
             migratedModelPaths=true;
             position=object.modelPath.find("kixEngine/",position+std::string("bomb/").size());
         }
-        if (object.vehicleEnabled &&
-            (object.modelPath.find("2023_bmw_m3_touring")!=std::string::npos ||
-             object.name=="BMW M3 Touring")) {
-            object.modelPath="models/bomb/new_car/scene.gltf";
-            object.name="Offroad Car";
-            object.colliderHalfExtents={0.95f,0.68f,1.48f};
-            object.rigidBody.mass=1500.0f;
-            object.rigidBody.friction=1.22f;
-            object.rigidBody.restitution=0.28f;
-            object.rigidBody.continuousCollision=true;
-            object.rigidBody.ccdMotionThreshold=0.12f;
-            migratedVehicleAsset=true;
-        } else if(object.vehicleEnabled&&
-                  object.modelPath.find("models/bomb/new_car/scene.gltf")!=std::string::npos&&
-                  object.colliderHalfExtents.x<1.0f) {
-            object.colliderHalfExtents={0.95f,0.68f,1.48f};
-            object.rigidBody.mass=1500.0f;
-            object.rigidBody.friction=1.22f;
-            object.rigidBody.restitution=0.28f;
-            object.rigidBody.continuousCollision=true;
-            object.rigidBody.ccdMotionThreshold=0.12f;
+        if(object.vehicleEnabled&&!object.modelPath.empty()) {
+            object.modelPath.clear();
+            if(object.name=="BMW M3 Touring")object.name="Giant Offroad Truck";
+            object.colliderHalfExtents={1.28f,0.60f,2.12f};
+            object.rigidBody.mass=2400.0f;object.rigidBody.friction=1.34f;
+            object.rigidBody.restitution=0.08f;object.rigidBody.continuousCollision=true;
+            object.rigidBody.ccdMotionThreshold=0.10f;
+            object.position.y=std::max(object.position.y,1.58f);
             migratedVehicleAsset=true;
         }
     }
@@ -599,6 +621,10 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         state.throttlePressed=false;state.brakePressed=false;
         state.steeringInput=0.0f;
         state.vehicleState=kix::VehicleState{};
+        state.vehicleState.wheelRadius=0.72f;state.vehicleState.suspensionRestLength=0.48f;
+        state.vehicleState.wheelScale=1.0f;
+        state.cameraPointerId=-1;state.runtimeCameraDragging=false;
+        state.chaseCameraYaw=0.0f;state.chaseCameraPitch=0.42f;state.chaseCameraDistance=9.5f;
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
         return;
@@ -717,6 +743,8 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         state->draggingAxis=-1;state->pressedAction=-1;
         if(state->running) {
             if(claimRunPointer(0)){state->touchActive=false;return 1;}
+            state->cameraPointerId=AMotionEvent_getPointerId(event,0);
+            state->runtimeCameraDragging=true;
             state->pressedAction=state->renderer.editorActionAt(x,y);
             state->pinchDistance=0.0f;
             return 1;
@@ -736,7 +764,10 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         return 1;
     }
     if(action==AMOTION_EVENT_ACTION_POINTER_DOWN) {
-        if(state->running){claimRunPointer(pointerIndex);return 1;}
+        if(state->running) {
+            if(!claimRunPointer(pointerIndex))state->pinchDistance=pointerDistance(event);
+            return 1;
+        }
         state->pinchDistance=pointerDistance(event);return 1;
     }
     if(action==AMOTION_EVENT_ACTION_MOVE) {
@@ -746,6 +777,29 @@ int32_t onInput(android_app* app,AInputEvent* event) {
                     updateVehicleScaleFromTouch(*state,AMotionEvent_getX(event,static_cast<int>(i)),
                                                 static_cast<float>(screenWidth));
                     break;
+                }
+            }
+            if(state->runtimeCameraDragging) {
+                if(pointerCount>=2U&&state->pinchDistance>0.0f) {
+                    const float distance=pointerDistance(event);
+                    if(distance>0.0f)state->chaseCameraDistance=std::clamp(
+                        state->chaseCameraDistance+(state->pinchDistance-distance)*0.012f,6.0f,15.0f);
+                    state->pinchDistance=distance;
+                    for(std::size_t i=0;i<pointerCount;++i)if(
+                        AMotionEvent_getPointerId(event,static_cast<int>(i))==state->cameraPointerId) {
+                        state->lastX=AMotionEvent_getX(event,static_cast<int>(i));
+                        state->lastY=AMotionEvent_getY(event,static_cast<int>(i));break;
+                    }
+                } else {
+                    for(std::size_t i=0;i<pointerCount;++i) {
+                        if(AMotionEvent_getPointerId(event,static_cast<int>(i))!=state->cameraPointerId)continue;
+                        const float cameraX=AMotionEvent_getX(event,static_cast<int>(i));
+                        const float cameraY=AMotionEvent_getY(event,static_cast<int>(i));
+                        const float dx=cameraX-state->lastX,dy=cameraY-state->lastY;
+                        state->chaseCameraYaw=std::clamp(state->chaseCameraYaw-dx*0.0065f,-1.08f,1.08f);
+                        state->chaseCameraPitch=std::clamp(state->chaseCameraPitch-dy*0.0055f,0.20f,0.92f);
+                        state->lastX=cameraX;state->lastY=cameraY;break;
+                    }
                 }
             }
             return 1;
@@ -781,9 +835,14 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     }
     if(action==AMOTION_EVENT_ACTION_POINTER_UP) {
         if(state->running) {
-            if(pointerIndex>=0&&static_cast<std::size_t>(pointerIndex)<pointerCount)
-                releaseRunPointer(AMotionEvent_getPointerId(event,pointerIndex));
-            return 1;
+            if(pointerIndex>=0&&static_cast<std::size_t>(pointerIndex)<pointerCount) {
+                const int liftedId=AMotionEvent_getPointerId(event,pointerIndex);
+                releaseRunPointer(liftedId);
+                if(liftedId==state->cameraPointerId) {
+                    state->cameraPointerId=-1;state->runtimeCameraDragging=false;
+                }
+            }
+            state->pinchDistance=0.0f;return 1;
         }
         state->pinchDistance=0.0f;return 1;
     }
@@ -801,6 +860,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
                 state->throttlePressed=false;state->brakePressed=false;
                 updateSteeringInput(*state);
             }
+            state->cameraPointerId=-1;state->runtimeCameraDragging=false;state->pinchDistance=0.0f;
             state->touchActive=false;state->pressedAction=-1;return 1;
         }
         if(action==AMOTION_EVENT_ACTION_UP) {
@@ -888,7 +948,9 @@ bool initializeGraphics(android_app* app,AppState& state) {
     }
     state.rendererReady=true;
     loadTextureAssets(app,state);
-    installBundledModels(app);
+    const bool needsImportedAssets=std::any_of(state.scene.objects.begin(),state.scene.objects.end(),
+        [](const kix::SceneObjectSpec& object){return !object.vehicleEnabled&&!object.modelPath.empty();});
+    if(needsImportedAssets)installBundledModels(app);
     loadSceneModels(app,state);
     state.renderer.resize(width,height);
     clock_gettime(CLOCK_MONOTONIC,&state.start);
@@ -982,6 +1044,7 @@ void android_main(android_app* app) {
         if(!state.scene.addObject(std::move(cube)))
             KIX_LOGE("Could not create fallback scene object");
     }
+    configureGiantTruck(state);
     if(migratedLegacy) {
         KIX_LOGI("Migrated previous main.kix scene to scene.lua");
         saveScene(state);
@@ -1082,11 +1145,15 @@ void android_main(android_app* app) {
                     if(!vehicleObject.vehicleEnabled)continue;
                     const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
                         vehicleObject.rotationDegrees*(3.1415926535f/180.0f));
-                    const kix::Vector3 desiredPosition=vehicleObject.position+
-                        orientation.rotate({0.0f,3.8f,8.2f});
+                    const float horizontal=std::cos(state.chaseCameraPitch)*state.chaseCameraDistance;
+                    const kix::Vector3 cameraOffset{
+                        std::sin(state.chaseCameraYaw)*horizontal,
+                        std::sin(state.chaseCameraPitch)*state.chaseCameraDistance,
+                        std::cos(state.chaseCameraPitch)*horizontal};
+                    const kix::Vector3 desiredPosition=vehicleObject.position+orientation.rotate(cameraOffset);
                     const kix::Vector3 desiredTarget=vehicleObject.position+
-                        orientation.rotate({0.0f,0.75f,-1.4f});
-                    const float follow=std::clamp(delta*4.0f,0.0f,1.0f);
+                        orientation.rotate({0.0f,0.72f,-1.55f});
+                    const float follow=std::clamp(delta*4.8f,0.0f,1.0f);
                     state.scene.camera.setPosition(state.scene.camera.position()+
                         (desiredPosition-state.scene.camera.position())*follow);
                     state.scene.camera.setTarget(state.scene.camera.target()+
@@ -1121,7 +1188,9 @@ void android_main(android_app* app) {
                     break;
                 }
             }
-            state.renderer.setVehicleMotion(vehicleForwardSpeed,vehicleSteering,delta);
+            state.renderer.setVehicleMotion(vehicleForwardSpeed,vehicleSteering,delta,
+                state.vehicleState.suspensionLength,state.vehicleState.wheelRadius,
+                state.vehicleState.suspensionRestLength,state.vehicleState.wheelScale);
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
             state.renderer.setRuntimeMode(state.running);
             state.renderer.draw(state.scene,now);
@@ -1131,7 +1200,8 @@ void android_main(android_app* app) {
                                          state.throttlePressed,state.brakePressed,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY,state.smoothedFps,
-                                         currentVehicleScale(state));
+                                         currentVehicleScale(state),state.vehicleState.gear,
+                                         state.vehicleState.engineRpm);
             if(!state.firstFrameLogged) {
                 KIX_LOGI("KIX_FIRST_FRAME_RENDERED");
                 state.firstFrameLogged=true;

@@ -16,7 +16,9 @@ public:
     bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
     bool loadModel(const std::string& name,const ImportedModel& model,std::string* error=nullptr);
     void resize(int width,int height);
-    void setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds) noexcept;
+    void setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds,
+                          const std::array<float,4>& suspensionLength,
+                          float wheelRadius,float suspensionRestLength,float wheelScale) noexcept;
     void setRuntimeMode(bool enabled) noexcept { runtimeMode_=enabled; }
     int runControlAt(float x,float y) const noexcept;
     void draw(const SceneDocument& scene,float elapsedSeconds);
@@ -24,7 +26,8 @@ public:
                       bool moveMode,bool running,bool colorPaletteMode,
                       bool steerLeftPressed,bool steerRightPressed,
                       bool throttlePressed,bool brakePressed,
-                      bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale);
+                      bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps,float carScale,
+                      int vehicleGear,float engineRpm);
     int editorActionAt(float x,float y) const noexcept;
     int pickObject(const SceneDocument& scene,float elapsedSeconds,float x,float y) const noexcept;
     int pickGizmoAxis(const SceneDocument& scene,int selectedIndex,float x,float y) const noexcept;
@@ -88,6 +91,9 @@ private:
     bool runtimeMode_{false};
     float vehicleWheelSpinRadians_{0.0f};
     float vehicleSteeringAngle_{0.0f};
+    std::array<float,4> vehicleSuspensionCompression_{{0.0f,0.0f,0.0f,0.0f}};
+    float vehicleWheelRadius_{0.72f};
+    float vehicleSuspensionRestLength_{0.48f};
     int reflectionFace_{0};
     Vector3 reflectionProbePosition_{};
     static constexpr int shadowResolution_=1024;

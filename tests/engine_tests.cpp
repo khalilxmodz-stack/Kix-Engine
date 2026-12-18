@@ -506,6 +506,9 @@ void testFourWheelVehicleDynamics() {
     for(int i=0;i<180;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
     CHECK(state.suspensionInitialized);
     CHECK(state.linearVelocity.z<0.0f);
+    CHECK(state.gear>=1&&state.gear<=6);
+    CHECK(state.engineRpm>=850.0f&&state.engineRpm<=6200.0f);
+    CHECK(state.wheelRadius>0.0f&&state.suspensionRestLength>0.0f);
     CHECK(scene.objects[0].vehicleEnabled);
     input.throttle=0.0f;input.brake=1.0f;
     const float beforeForwardSpeed=std::abs(state.linearVelocity.z);

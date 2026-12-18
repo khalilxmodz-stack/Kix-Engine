@@ -930,6 +930,15 @@ VehicleDynamics::VehicleDynamics(VehicleConfig c) noexcept:config_(c){
     config_.aerodynamicDrag=std::clamp(c.aerodynamicDrag,0.02f,2.0f);
     config_.rollingResistance=std::clamp(c.rollingResistance,0.0f,500.0f);
     config_.downforceCoefficient=std::clamp(c.downforceCoefficient,0.0f,8.0f);
+    for(float& ratio:config_.forwardGearRatios)ratio=std::clamp(ratio,0.20f,6.0f);
+    for(std::size_t i=1;i<config_.forwardGearRatios.size();++i)
+        config_.forwardGearRatios[i]=std::min(config_.forwardGearRatios[i],config_.forwardGearRatios[i-1]);
+    config_.finalDriveRatio=std::clamp(c.finalDriveRatio,1.0f,8.0f);
+    config_.idleRpm=std::clamp(c.idleRpm,500.0f,1500.0f);
+    config_.redlineRpm=std::clamp(c.redlineRpm,config_.idleRpm+500.0f,9000.0f);
+    config_.upshiftRpm=std::clamp(c.upshiftRpm,config_.idleRpm+200.0f,config_.redlineRpm);
+    config_.downshiftRpm=std::clamp(c.downshiftRpm,config_.idleRpm,config_.upshiftRpm-100.0f);
+    config_.shiftDuration=std::clamp(c.shiftDuration,0.05f,0.80f);
 }
 bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleInput& input,VehicleState& state,
                            float delta,float groundY) const noexcept{
@@ -960,6 +969,9 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float suspensionRest=config_.suspensionRestLength*wheelScale;
     const float suspensionTravel=config_.suspensionTravel*wheelScale;
     const float rayStart=config_.raycastStartOffset*wheelScale;
+    state.wheelRadius=wheelRadius;
+    state.suspensionRestLength=suspensionRest;
+    state.wheelScale=wheelScale;
     const Vector3 rayDirection=-chassisUp;
     Vector3 total{0,-9.81f*config_.mass,0},torque{};
     std::array<float,4> compress{},normalLoad{};
@@ -1030,6 +1042,26 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
             for(std::size_t i=0;i<4;++i)if(grounded[i])normalLoad[i]+=wheelShare;
         }
     }
+    constexpr float pi=3.14159265358979323846f;
+    state.shiftTimer=std::max(0.0f,state.shiftTimer-dt);
+    int selectedGear=std::clamp(state.gear,1,6);
+    const float wheelRpm=std::abs(forwardSpeed)*60.0f/(2.0f*pi*std::max(wheelRadius,0.12f));
+    const float currentRpm=wheelRpm*
+        config_.forwardGearRatios[static_cast<std::size_t>(selectedGear-1)]*config_.finalDriveRatio;
+    if(state.shiftTimer<=0.0f&&throttle>0.08f&&selectedGear<6&&currentRpm>=config_.upshiftRpm) {
+        ++selectedGear;state.shiftTimer=config_.shiftDuration;
+    } else if(state.shiftTimer<=0.0f&&selectedGear>1&&currentRpm<config_.downshiftRpm) {
+        --selectedGear;state.shiftTimer=config_.shiftDuration*0.85f;
+    }
+    state.gear=selectedGear;
+    const float gearRatio=config_.forwardGearRatios[static_cast<std::size_t>(selectedGear-1)];
+    state.engineRpm=std::clamp(std::max(config_.idleRpm,wheelRpm*gearRatio*config_.finalDriveRatio),
+                               config_.idleRpm,config_.redlineRpm);
+    const float rpmDelta=(state.engineRpm-3400.0f)/2800.0f;
+    const float torqueCurve=std::clamp(1.0f-0.16f*rpmDelta*rpmDelta,0.72f,1.05f);
+    const float shiftTorqueCut=state.shiftTimer>0.0f?0.58f:1.0f;
+    const float engineWheelForce=config_.engineForce*
+        (gearRatio/config_.forwardGearRatios.front())*torqueCurve*shiftTorqueCut;
     const float directionSpeed=forwardSpeed*(throttle>=0.0f?1.0f:-1.0f);
     const float driveFade=std::clamp((config_.maxSpeed-directionSpeed)/
                                      std::max(config_.maxSpeed*0.22f,0.01f),0.0f,1.0f);
@@ -1041,7 +1073,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float lateral=Vector3::dot(pointVelocity,right[i]);
         // Permanent four-wheel drive improves climbing and loose-surface traction.
         const bool driven=true;
-        float drive=throttle*config_.engineForce*0.25f*driveFade;
+        float drive=throttle*engineWheelForce*0.25f*driveFade;
         if(brake>0.0f||hand>0.0f) {
             const float amount=config_.brakeForce*brake*0.25f+
                                (i>=2U?config_.brakeForce*hand*0.55f:0.0f);

@@ -83,9 +83,8 @@ scene = {
   objects = {
     {
       type = "cube",
-      name = "Offroad Car",
-      model = "models/bomb/new_car/scene.gltf",
-      position = {x=0.0, y=0.90, z=8.0},
+      name = "Giant Offroad Truck",
+      position = {x=0.0, y=1.58, z=8.0},
       rotation = {x=0.0, y=0.0, z=0.0},
       scale = {x=1.0, y=1.0, z=1.0},
       color = {x=1.0, y=1.0, z=1.0},
@@ -95,9 +94,9 @@ scene = {
       vehicle = true,
       body = {
         type="dynamic", shape="box",
-        collider_half_extents={x=0.95,y=0.68,z=1.48},
-        mass=1500.0, friction=1.22, restitution=0.28,
-        linear_damping=0.025, angular_damping=0.16,
+        collider_half_extents={x=1.28,y=0.60,z=2.12},
+        mass=2400.0, friction=1.34, restitution=0.08,
+        linear_damping=0.025, angular_damping=0.14,
         use_gravity=true, continuous_collision=true, ccd_threshold=0.12
       }
     },
@@ -180,7 +179,25 @@ scene = {
     rock("TRAIL ROCK 04", -56.0, -79.0, 1.7, 1.1, 1.5, 0.40, 0.36, 0.31),
     rock("TRAIL ROCK 05", -69.0, -91.0, 1.9, 1.3, 1.7, 0.38, 0.35, 0.32),
     rock("TRAIL ROCK 06", -56.0, -105.0, 1.5, 1.0, 1.5, 0.34, 0.32, 0.29),
-    rock("TRAIL ROCK 07", -68.0, -119.0, 1.8, 1.2, 1.6, 0.41, 0.37, 0.33)
+    rock("TRAIL ROCK 07", -68.0, -119.0, 1.8, 1.2, 1.6, 0.41, 0.37, 0.33),
+
+    -- Extended paved mountain route beyond the jump landing.
+    road("EXTENDED ASPHALT STRAIGHT", 0.0, -0.08, -306.0, 19.0, 0.18, 34.0, 0, 0, 0, 1.08, 0.12, 0.15, 0.19),
+    road("GRAND SWEEP LEFT", 10.0, -0.08, -337.0, 17.0, 0.18, 36.0, 0, -25, 0, 1.02, 0.15, 0.18, 0.23),
+    road("GRAND SWEEP RIGHT", 27.0, -0.08, -370.0, 17.0, 0.18, 36.0, 0, 25, 0, 1.02, 0.15, 0.18, 0.23),
+    road("CANYON RUNWAY", 34.0, -0.08, -406.0, 18.0, 0.18, 38.0, 0, 0, 0, 1.08, 0.13, 0.16, 0.20),
+    road("CANYON BRIDGE RISE", 34.0, 0.90, -445.0, 17.0, 0.22, 34.0, 4.0, 0, 0, 1.0, 0.25, 0.29, 0.32),
+    road("CANYON BRIDGE DECK", 34.0, 3.10, -480.0, 17.0, 0.22, 38.0, 0, 0, 0, 1.0, 0.18, 0.22, 0.27),
+    road("CANYON BRIDGE DESCENT", 34.0, 1.15, -518.0, 17.0, 0.22, 38.0, -4.0, 0, 0, 1.0, 0.25, 0.29, 0.32),
+    road("GRAND LOOP EXIT", 34.0, -0.08, -557.0, 20.0, 0.18, 42.0, 0, 0, 0, 1.05, 0.12, 0.16, 0.20),
+
+    -- Tall physical bumps test the long-travel monster-truck suspension.
+    road("GIANT AXLE TEST LANE", -90.0, -0.08, -276.0, 14.0, 0.18, 34.0, 0, 0, 0, 0.72, 0.39, 0.34, 0.28),
+    road("GIANT AXLE BUMP 01", -90.0, 0.10, -260.0, 13.0, 0.24, 1.1, 0, 0, 0, 0.76, 0.52, 0.38, 0.22),
+    road("GIANT AXLE BUMP 02", -90.0, 0.16, -271.0, 13.0, 0.32, 1.2, 0, 0, 0, 0.76, 0.57, 0.42, 0.24),
+    road("GIANT AXLE BUMP 03", -90.0, 0.22, -282.0, 13.0, 0.40, 1.3, 0, 0, 0, 0.76, 0.62, 0.46, 0.27),
+    road("GIANT AXLE BUMP 04", -90.0, 0.28, -293.0, 13.0, 0.48, 1.4, 0, 0, 0, 0.76, 0.66, 0.50, 0.30),
+    road("GIANT AXLE BUMP 05", -90.0, 0.34, -304.0, 13.0, 0.56, 1.5, 0, 0, 0, 0.76, 0.70, 0.54, 0.33)
   }
 }
 
@@ -204,4 +221,12 @@ for i = 0, 4 do
                                                 0.14, 0.024, 2.0, 0.83, 0.75, 0.59)
   scene.objects[#scene.objects + 1] = marking("ICE MARK " .. i, 16.0, 0.012, -10.0 - i * 8.0,
                                                 0.14, 0.024, 2.0, 0.83, 0.94, 1.0)
+end
+for i = 0, 5 do
+  scene.objects[#scene.objects + 1] = marking("GRAND LOOP DASH " .. i, 34.0, 0.015, -393.0 - i * 12.0,
+                                                0.20, 0.025, 2.1, 0.94, 0.95, 0.89)
+  scene.objects[#scene.objects + 1] = marking("BRIDGE EDGE LEFT " .. i, 16.7, 0.045, -453.0 - i * 8.0,
+                                                0.12, 0.035, 3.2, 0.92, 0.60, 0.16)
+  scene.objects[#scene.objects + 1] = marking("BRIDGE EDGE RIGHT " .. i, 51.3, 0.045, -453.0 - i * 8.0,
+                                                0.12, 0.035, 3.2, 0.92, 0.60, 0.16)
 end

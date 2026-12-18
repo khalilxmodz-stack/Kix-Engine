@@ -47,7 +47,9 @@ struct VehicleConfig {
     float maxSpeed{42.0f},aerodynamicDrag{0.36f},rollingResistance{58.0f};
     float downforceCoefficient{1.05f};
     float raycastStartOffset{0.10f};
-    // Stable fallback geometry; bundled Offroad pivots replace these when imported.
+    std::array<float,6> forwardGearRatios{{3.45f,2.35f,1.68f,1.29f,1.00f,0.78f}};
+    float finalDriveRatio{3.72f},idleRpm{850.0f},redlineRpm{6200.0f};
+    float upshiftRpm{5400.0f},downshiftRpm{1650.0f},shiftDuration{0.22f};
     std::array<Vector3,4> wheelOffsets{{
         {-0.86f,-0.18f,-1.18f},{0.86f,-0.18f,-1.18f},
         {-0.86f,-0.18f,1.18f},{0.86f,-0.18f,1.18f}}};
@@ -57,6 +59,9 @@ struct VehicleState {
     Vector3 linearVelocity{},angularVelocity{};
     std::array<float,4> suspensionLength{{0,0,0,0}},suspensionVelocity{{0,0,0,0}};
     float steeringAngle{0};
+    int gear{1};
+    float engineRpm{850.0f},shiftTimer{0.0f};
+    float wheelRadius{0.40f},suspensionRestLength{0.36f},wheelScale{1.0f};
     bool suspensionInitialized{false};
 };
 class VehicleDynamics {
