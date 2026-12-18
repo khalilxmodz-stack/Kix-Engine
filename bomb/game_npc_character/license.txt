@@ -1,0 +1,11 @@
+Model Information:
+* title:	Game NPC character
+* source:	https://sketchfab.com/3d-models/game-npc-character-226420abb29040a5914b7834ebbbc041
+* author:	SergeiLb (https://sketchfab.com/sergei_8888)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Game NPC character" (https://sketchfab.com/3d-models/game-npc-character-226420abb29040a5914b7834ebbbc041) by SergeiLb (https://sketchfab.com/sergei_8888) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
