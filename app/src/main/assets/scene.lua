@@ -11,7 +11,7 @@ scene = {
     {
       type = "cube",
       name = "City Buildings And Roads",
-      model = "models/kixEngine/ccity_building_set_1/scene.gltf",
+      model = "models/bomb/ccity_building_set_1/scene.gltf",
       position = {x=0.0, y=0.0, z=0.0},
       rotation = {x=0.0, y=0.0, z=0.0},
       scale = {x=1.0, y=1.0, z=1.0},
@@ -24,7 +24,7 @@ scene = {
     {
       type = "cube",
       name = "BMW M3 Touring",
-      model = "models/kixEngine/2023_bmw_m3_touring/scene.gltf",
+      model = "models/bomb/2023_bmw_m3_touring/scene.gltf",
       position = {x=0.0, y=0.88, z=0.0},
       rotation = {x=0.0, y=0.0, z=0.0},
       scale = {x=1.0, y=1.0, z=1.0},
@@ -44,7 +44,7 @@ scene = {
     {
       type = "cube",
       name = "Pedestrian NPC",
-      model = "models/kixEngine/game_npc_character/scene.gltf",
+      model = "models/bomb/game_npc_character/scene.gltf",
       position = {x=2.8, y=0.95, z=-5.0},
       rotation = {x=0.0, y=0.0, z=0.0},
       scale = {x=1.0, y=1.0, z=1.0},
