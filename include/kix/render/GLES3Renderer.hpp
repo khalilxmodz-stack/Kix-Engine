@@ -16,8 +16,8 @@ public:
     bool loadTexturePPM(const std::string& name,const std::string& ppmSource,std::string* error=nullptr);
     bool loadModel(const std::string& name,const ImportedModel& model,std::string* error=nullptr);
     void resize(int width,int height);
-    void setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds,
-                          const std::array<float,4>& suspensionLength,
+    void setVehicleMotion(float steeringAngle,const std::array<float,4>& suspensionLength,
+                          const std::array<float,4>& wheelSpinRadians,
                           float wheelRadius,float suspensionRestLength,float wheelScale) noexcept;
     void setRuntimeMode(bool enabled) noexcept { runtimeMode_=enabled; }
     int runControlAt(float x,float y) const noexcept;
@@ -91,7 +91,7 @@ private:
     bool shadowsReady_{false};
     bool reflectionReady_{false};
     bool runtimeMode_{false};
-    float vehicleWheelSpinRadians_{0.0f};
+    std::array<float,4> vehicleWheelSpinRadians_{{0.0f,0.0f,0.0f,0.0f}};
     float vehicleSteeringAngle_{0.0f};
     std::array<float,4> vehicleSuspensionCompression_{{0.0f,0.0f,0.0f,0.0f}};
     float vehicleWheelRadius_{0.72f};

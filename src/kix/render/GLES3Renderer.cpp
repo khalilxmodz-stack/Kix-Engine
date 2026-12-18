@@ -800,17 +800,16 @@ bool GLES3Renderer::initialize(std::string* error) {
     return true;
 }
 
-void GLES3Renderer::setVehicleMotion(float forwardSpeed,float steeringAngle,float deltaSeconds,
+void GLES3Renderer::setVehicleMotion(float steeringAngle,
                                      const std::array<float,4>& suspensionLength,
+                                     const std::array<float,4>& wheelSpinRadians,
                                      float wheelRadius,float suspensionRestLength,float wheelScale) noexcept {
-    if(!std::isfinite(forwardSpeed)||!std::isfinite(steeringAngle)||
-       !std::isfinite(deltaSeconds)||deltaSeconds<0.0f||
-       !std::isfinite(wheelRadius)||!std::isfinite(suspensionRestLength)||
-       !std::isfinite(wheelScale))return;
-    const float dt=std::clamp(deltaSeconds,0.0f,0.05f);
+    if(!std::isfinite(steeringAngle)||!std::isfinite(wheelRadius)||
+       !std::isfinite(suspensionRestLength)||!std::isfinite(wheelScale))return;
     const float safeScale=std::clamp(wheelScale,0.25f,3.0f);
-    vehicleWheelSpinRadians_=std::remainder(
-        vehicleWheelSpinRadians_+forwardSpeed/std::max(wheelRadius,0.12f)*dt,6.28318530718f);
+    for(std::size_t i=0;i<vehicleWheelSpinRadians_.size();++i)
+        if(std::isfinite(wheelSpinRadians[i]))
+            vehicleWheelSpinRadians_[i]=std::remainder(wheelSpinRadians[i],6.28318530718f);
     vehicleSteeringAngle_=std::clamp(steeringAngle,-0.62f,0.62f);
     vehicleWheelRadius_=std::clamp(wheelRadius/safeScale,0.12f,0.90f);
     vehicleSuspensionRestLength_=std::clamp(suspensionRestLength/safeScale,0.05f,1.0f);
@@ -883,7 +882,7 @@ void GLES3Renderer::renderShadowMap(const SceneDocument& scene,float elapsedSeco
                     const Matrix4 wheelAnimation=
                         Matrix4::translation(primitive.vehicleWheelCenter)*
                         Matrix4::rotation(Quaternion::fromEulerRadians({0.0f,steer,0.0f}))*
-                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_,0.0f,0.0f}))*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_[static_cast<std::size_t>(std::clamp(primitive.vehicleWheelIndex,0,3))],0.0f,0.0f}))*
                         Matrix4::translation(-primitive.vehicleWheelCenter);
                     model=model*wheelAnimation*node;
                 } else model=model*node;
@@ -968,7 +967,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     const Matrix4 wheelAnimation=
                         Matrix4::translation(primitive.vehicleWheelCenter)*
                         Matrix4::rotation(Quaternion::fromEulerRadians({0.0f,steer,0.0f}))*
-                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_,0.0f,0.0f}))*
+                        Matrix4::rotation(Quaternion::fromEulerRadians({vehicleWheelSpinRadians_[static_cast<std::size_t>(std::clamp(primitive.vehicleWheelIndex,0,3))],0.0f,0.0f}))*
                         Matrix4::translation(-primitive.vehicleWheelCenter);
                     const Matrix4 node=primitive.nodeIndex>=0&&poseReady&&
                         static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()
@@ -1096,7 +1095,7 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     const Quaternion wheelRotation=
                         Quaternion::fromEulerRadians({0.0f,steer,0.0f})*
                         Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f})*
-                        Quaternion::fromEulerRadians({0.0f,vehicleWheelSpinRadians_,0.0f});
+                        Quaternion::fromEulerRadians({0.0f,vehicleWheelSpinRadians_[wheel],0.0f});
                     drawFallbackPart(3,rubber,{xSide,wheelY,zSide},{tireRadius,tireWidth,tireRadius},wheelRotation);
                     drawFallbackPart(3,rim,{xSide+side*tireWidth*0.56f,wheelY,zSide},
                                      {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
@@ -1380,7 +1379,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         addText(controls,sizeLabel,std::max(sliderLeft+sliderWidth-34.0f,sliderLeft),96.0f,0.72f,
                 0.72f,0.88f,1.0f,width_,height_);
         addRect(controls,w-86.0f,6.0f,78.0f,36.0f,0.52f,0.13f,0.11f,0.96f,width_,height_);
-        addText(controls,"MAPS",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
+        addText(controls,"EDIT",w-70.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
         const float cy=h-100.0f;
         const float steerRadius=std::clamp(w*0.075f,28.0f,38.0f);
         const float leftX=72.0f,rightX=158.0f;

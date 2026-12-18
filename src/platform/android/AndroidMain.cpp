@@ -31,6 +31,7 @@
 #include <kix/math/Quaternion.hpp>
 #include <kix/script/LuaRuntime.hpp>
 #include <kix/core/LegacySceneImporter.hpp>
+#include "VehicleAudio.hpp"
 
 #define KIX_LOG_TAG "KixEngine"
 #define KIX_LOGE(...) __android_log_print(ANDROID_LOG_ERROR,KIX_LOG_TAG,__VA_ARGS__)
@@ -47,12 +48,16 @@ struct AppState {
     kix::LuaRuntime lua;
     kix::VehicleDynamics vehicle;
     kix::VehicleState vehicleState;
+    VehicleAudio audio;
     bool rendererReady{false};
     bool firstFrameLogged{false};
     bool moveMode{false};
     bool running{false};
-    bool mapPickerVisible{true};
+    bool mapPickerVisible{false};
     int selectedMapIndex{0};
+    std::vector<kix::SceneObjectId> trafficBodyIds,trafficRoofIds;
+    std::vector<float> trafficProgress,trafficSpeeds;
+    float cameraShake{0.0f},cameraShakePhase{0.0f};
     bool colorPaletteMode{false};
     bool luaScriptFailed{false};
     int steerLeftPointerId{-1};
@@ -150,6 +155,68 @@ void updateVehicleScaleFromTouch(AppState& state,float x,float screenWidth) noex
         changed=true;
     }
     if(changed)state.vehicleState.suspensionInitialized=false;
+}
+
+
+const std::array<kix::Vector3,12>& cityTrafficPath() noexcept {
+ static const std::array<kix::Vector3,12> path={{
+  {-180,0,130},{-165,0,165},{-130,0,180},{130,0,180},
+  {165,0,165},{180,0,130},{180,0,-130},{165,0,-165},
+  {130,0,-180},{-130,0,-180},{-165,0,-165},{-180,0,-130}
+ }};
+ return path;
+}
+float cityTrafficPathLength() noexcept {
+ const auto& path=cityTrafficPath();float total=0.0f;
+ for(std::size_t i=0;i<path.size();++i)total+=(path[(i+1U)%path.size()]-path[i]).length();
+ return total;
+}
+void initializeCityTraffic(AppState& state) {
+ state.trafficBodyIds.clear();state.trafficRoofIds.clear();
+ state.trafficProgress.clear();state.trafficSpeeds.clear();
+ for(const auto& object:state.scene.objects) {
+  if(object.name.rfind("CITY TRAFFIC BODY ",0)==0)state.trafficBodyIds.push_back(object.id);
+  else if(object.name.rfind("CITY TRAFFIC ROOF ",0)==0)state.trafficRoofIds.push_back(object.id);
+ }
+ const std::size_t count=std::min(state.trafficBodyIds.size(),state.trafficRoofIds.size());
+ state.trafficBodyIds.resize(count);state.trafficRoofIds.resize(count);
+ const float length=cityTrafficPathLength();
+ for(std::size_t i=0;i<count;++i) {
+  state.trafficProgress.push_back(length*static_cast<float>(i)/static_cast<float>(count));
+  state.trafficSpeeds.push_back(5.2f+static_cast<float>(i%4U)*0.55f);
+ }
+}
+void updateCityTraffic(AppState& state,float deltaSeconds) noexcept {
+ const auto& path=cityTrafficPath();const float length=cityTrafficPathLength();
+ if(length<=0.0f||state.trafficBodyIds.empty())return;
+ const float dt=std::clamp(deltaSeconds,0.0f,0.05f);
+ if(state.velocities.size()<state.scene.objects.size())state.velocities.resize(state.scene.objects.size());
+ for(std::size_t car=0;car<state.trafficBodyIds.size();++car) {
+  const float speed=state.trafficSpeeds[car];
+  float distance=std::fmod(state.trafficProgress[car]+speed*dt,length);
+  if(distance<0.0f)distance+=length;
+  state.trafficProgress[car]=distance;
+  Vector3 start=path[0],end=path[1];float segmentLength=0.0f;
+  for(std::size_t i=0;i<path.size();++i) {
+   const Vector3 a=path[i],b=path[(i+1U)%path.size()];
+   const float current=(b-a).length();
+   if(distance<=current){start=a;end=b;segmentLength=current;break;}
+   distance-=current;
+  }
+  const Vector3 direction=(end-start).normalized();
+  const float fraction=segmentLength>1.0e-4f?std::clamp(distance/segmentLength,0.0f,1.0f):0.0f;
+  const Vector3 position=start+(end-start)*fraction;
+  const float yaw=std::atan2(-direction.x,-direction.z)*57.2957795f;
+  if(auto* body=state.scene.findObject(state.trafficBodyIds[car])) {
+   body->position={position.x,0.55f,position.z};body->rotationDegrees={0.0f,yaw,0.0f};
+   const auto it=std::find_if(state.scene.objects.begin(),state.scene.objects.end(),
+    [&](const kix::SceneObjectSpec& object){return object.id==body->id;});
+   if(it!=state.scene.objects.end())state.velocities[static_cast<std::size_t>(it-state.scene.objects.begin())]=direction*speed;
+  }
+  if(auto* roof=state.scene.findObject(state.trafficRoofIds[car])) {
+   roof->position={position.x,1.10f,position.z};roof->rotationDegrees={0.0f,yaw,0.0f};
+  }
+ }
 }
 
 void configureGiantTruck(AppState& state) noexcept {
@@ -645,10 +712,9 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         return;
     }
     if(action==3) {
-        const bool wasRunning=state.running;
         state.running=!state.running;
-        state.mapPickerVisible=wasRunning;
-        state.renderer.setRuntimeMode(state.running||state.mapPickerVisible);
+        state.mapPickerVisible=false;
+        state.renderer.setRuntimeMode(state.running);
         if(state.running)state.moveMode=false;
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
@@ -1057,31 +1123,33 @@ void android_main(android_app* app) {
             migratedLegacy=kix::LegacySceneImporter::import07Scene(oldScene,state.scene,&error);
             if(!migratedLegacy) KIX_LOGE("Legacy scene migration failed: %s",error.c_str());
         }
-        if(!migratedLegacy) source=readAsset(app->activity->assetManager,"scene.lua");
+        if(!migratedLegacy) source=readAsset(app->activity->assetManager,"city.lua");
     }
     if(migratedLegacy) loadedScene=true;
     else loadedScene=state.lua.loadScene(source,state.scene,&error);
-    // Upgrade both earlier bundled driving scenes. Keep the car's saved slider size.
-    const bool bundledDemoScene=state.scene.name=="Kix City Drive"||
-        state.scene.name=="Kix Vehicle Test Track"||
-        state.scene.name=="Kix Offroad Pro Test Track"||
-        state.scene.name=="Kix Offroad Pro Test Track v2";
-    if(loadedScene&&bundledDemoScene) {
+    // Upgrade known bundled demo/off-road saves to the city; keep user-authored scenes intact.
+    const bool oldBundledScene=state.scene.name=="Kix City Drive"||
+        state.scene.name=="Kix Vehicle Test Track"||state.scene.name=="Kix Offroad Pro Test Track"||
+        state.scene.name=="Kix Offroad Pro Test Track v2"||state.scene.name=="Kix Canyon Run"||
+        state.scene.name=="Kix Alpine Summit"||state.scene.name=="Kix Desert Dunes"||
+        state.scene.name=="Kix Volcano Rim"||state.scene.name=="Kix Forest Trail"||
+        state.scene.name=="Kix Glacier Run";
+    if(loadedScene&&oldBundledScene) {
         float savedCarScale=1.0f;
         for(const auto& object:state.scene.objects)if(object.vehicleEnabled) {
             savedCarScale=std::clamp(object.scale.x,0.65f,1.60f);break;
         }
-        const std::string updatedSource=readAsset(app->activity->assetManager,"scene.lua");
-        kix::SceneDocument updatedScene;
-        std::string migrationError;
-        if(state.lua.loadScene(updatedSource,updatedScene,&migrationError)) {
-            for(auto& object:updatedScene.objects)if(object.vehicleEnabled) {
+        const std::string citySource=readAsset(app->activity->assetManager,"city.lua");
+        kix::SceneDocument cityScene;std::string migrationError;
+        if(!citySource.empty()&&state.lua.loadScene(citySource,cityScene,&migrationError)) {
+            for(auto& object:cityScene.objects)if(object.vehicleEnabled) {
                 object.scale={savedCarScale,savedCarScale,savedCarScale};break;
             }
-            state.scene=std::move(updatedScene);
-            if(saveScene(state)) KIX_LOGI("KIX_DEFAULT_SCENE_MIGRATED: car-only mountains and off-road test track");
-            else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_SAVE_FAILED");
-        } else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_FAILED: %s",migrationError.c_str());
+            state.scene=std::move(cityScene);
+            if(saveScene(state))KIX_LOGI("KIX_CITY_WORLD_MIGRATED: objects=%zu",
+                static_cast<std::size_t>(state.scene.objects.size()));
+            else KIX_LOGE("KIX_CITY_WORLD_MIGRATION_SAVE_FAILED");
+        } else KIX_LOGE("KIX_CITY_WORLD_MIGRATION_FAILED: %s",migrationError.c_str());
     }
     if(!loadedScene) {
         KIX_LOGE("Could not load scene.lua: %s",error.c_str());
@@ -1104,8 +1172,13 @@ void android_main(android_app* app) {
     KIX_LOGI("KIX_STARTUP_STAGE: Lua scene loaded=%d objects=%zu scriptBytes=%zu",
              loadedScene?1:0,static_cast<std::size_t>(state.scene.objects.size()),
              static_cast<std::size_t>(state.mainScript.size()));
+    if(!state.audio.initialize())KIX_LOGW("KIX_VEHICLE_AUDIO_UNAVAILABLE: OpenSL ES initialization failed");
     state.selectedIndex=state.scene.objects.empty()?-1:0;
     state.velocities.resize(state.scene.objects.size());
+    initializeCityTraffic(state);
+    state.running=(state.scene.name=="Kix Metro City");
+    state.mapPickerVisible=false;
+    if(state.running)state.renderer.setRuntimeMode(true);
     app->userData=&state;
     app->onAppCmd=handleCommand;
     app->onInputEvent=onInput;
@@ -1131,6 +1204,7 @@ void android_main(android_app* app) {
                     ? state.smoothedFps*0.88f+instantFps*0.12f : instantFps;
             }
             if(state.running) {
+                updateCityTraffic(state,delta);
                 // VehicleDynamics integrates the player chassis; PhysicsWorld resolves its
                 // contacts with barriers and other bodies after wheel forces are applied.
                 for(std::size_t i=0;i<state.scene.objects.size();++i) {
@@ -1151,6 +1225,15 @@ void android_main(android_app* app) {
                 }
                 const std::vector<kix::Vector3> previousVelocities=state.velocities;
                 kix::PhysicsWorld::step(state.scene,state.velocities,delta,-1.0f);
+                for(std::size_t i=0;i<state.scene.objects.size();++i)if(state.scene.objects[i].vehicleEnabled) {
+                    const kix::Vector3 before=i<previousVelocities.size()?previousVelocities[i]:kix::Vector3{};
+                    const kix::Vector3 after=i<state.velocities.size()?state.velocities[i]:kix::Vector3{};
+                    const float impactSpeed=(after-before).length();
+                    if(impactSpeed>1.8f)
+                        state.cameraShake=std::clamp(std::max(state.cameraShake,(impactSpeed-1.0f)*0.035f),0.0f,0.24f);
+                    state.audio.update(state.vehicleState.engineRpm,state.vehicleState.tireSlip,
+                        state.throttlePressed?1.0f:0.0f,impactSpeed>2.5f?std::clamp(impactSpeed*0.055f,0.0f,1.0f):0.0f);
+                }
                 if(state.npcImpactHold.size()<state.scene.objects.size())
                     state.npcImpactHold.resize(state.scene.objects.size(),0.0f);
                 for(std::size_t i=0;i<state.scene.objects.size();++i) {
@@ -1187,6 +1270,8 @@ void android_main(android_app* app) {
                     }
                 }
 
+                state.audio.update(state.vehicleState.engineRpm,state.vehicleState.tireSlip,
+                    state.throttlePressed?1.0f:0.0f,state.cameraShake>0.08f?state.cameraShake*2.5f:0.0f);
                 for(const auto& vehicleObject:state.scene.objects) {
                     if(!vehicleObject.vehicleEnabled)continue;
                     const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
@@ -1199,11 +1284,23 @@ void android_main(android_app* app) {
                     const kix::Vector3 desiredPosition=vehicleObject.position+orientation.rotate(cameraOffset);
                     const kix::Vector3 desiredTarget=vehicleObject.position+
                         orientation.rotate({0.0f,0.72f,-1.55f});
-                    const float follow=std::clamp(delta*4.8f,0.0f,1.0f);
+                    const float speed=state.vehicleState.linearVelocity.length();
+                    const kix::Vector3 velocityLead=state.vehicleState.linearVelocity*
+                        std::clamp(speed*0.055f,0.0f,0.22f);
+                    state.cameraShake=std::max(0.0f,state.cameraShake-delta*2.8f);
+                    state.cameraShakePhase+=delta*(34.0f+speed*1.4f);
+                    const float shake=state.cameraShake;
+                    const kix::Vector3 shakeOffset{
+                        std::sin(state.cameraShakePhase*1.13f)*shake,
+                        std::sin(state.cameraShakePhase*1.71f)*shake*0.55f,
+                        std::cos(state.cameraShakePhase*0.91f)*shake*0.35f};
+                    const float follow=1.0f-std::exp(-5.6f*delta);
+                    const kix::Vector3 smartPosition=desiredPosition+shakeOffset;
+                    const kix::Vector3 smartTarget=desiredTarget+velocityLead+shakeOffset*0.35f;
                     state.scene.camera.setPosition(state.scene.camera.position()+
-                        (desiredPosition-state.scene.camera.position())*follow);
+                        (smartPosition-state.scene.camera.position())*follow);
                     state.scene.camera.setTarget(state.scene.camera.target()+
-                        (desiredTarget-state.scene.camera.target())*follow);
+                        (smartTarget-state.scene.camera.target())*follow);
                     break;
                 }
                 for(std::size_t i=0;i<state.scene.objects.size();++i) {
@@ -1222,23 +1319,21 @@ void android_main(android_app* app) {
                     state.luaScriptFailed=true;
                 }
             }
-            float vehicleForwardSpeed=0.0f;
             float vehicleSteering=0.0f;
             if(state.running) {
                 for(const auto& vehicleObject:state.scene.objects)if(vehicleObject.vehicleEnabled) {
                     const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
                         vehicleObject.rotationDegrees*(3.1415926535f/180.0f));
                     const kix::Vector3 forward=orientation.rotate({0.0f,0.0f,-1.0f});
-                    vehicleForwardSpeed=kix::Vector3::dot(state.vehicleState.linearVelocity,forward);
                     vehicleSteering=state.vehicleState.steeringAngle;
                     break;
                 }
             }
-            state.renderer.setVehicleMotion(vehicleForwardSpeed,vehicleSteering,delta,
-                state.vehicleState.suspensionLength,state.vehicleState.wheelRadius,
+            state.renderer.setVehicleMotion(vehicleSteering,state.vehicleState.suspensionLength,
+                state.vehicleState.wheelSpinRadians,state.vehicleState.wheelRadius,
                 state.vehicleState.suspensionRestLength,state.vehicleState.wheelScale);
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
-            state.renderer.setRuntimeMode(state.running||state.mapPickerVisible);
+            state.renderer.setRuntimeMode(state.running);
             state.renderer.draw(state.scene,now);
             if(state.mapPickerVisible)state.renderer.drawMapPickerUI();
             else state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
@@ -1276,5 +1371,6 @@ void android_main(android_app* app) {
         }
     }
     if(!state.savePath.empty()) saveScene(state);
+    state.audio.shutdown();
     releaseGraphics(state);
 }

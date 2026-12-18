@@ -63,6 +63,9 @@ struct VehicleState {
     int gear{1};
     float engineRpm{850.0f},shiftTimer{0.0f};
     float wheelRadius{0.40f},suspensionRestLength{0.36f},wheelScale{1.0f};
+    std::array<float,4> wheelSpinRadians{{0,0,0,0}},wheelAngularSpeed{{0,0,0,0}};
+    std::array<bool,4> wheelGrounded{{false,false,false,false}};
+    float tireSlip{0.0f};
     bool suspensionInitialized{false};
 };
 class VehicleDynamics {

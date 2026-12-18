@@ -856,6 +856,35 @@ void testSixOffroadMapAssets() {
 #endif
 }
 
+
+void testOpenWorldCityAsset() {
+#ifdef KIX_SOURCE_DIR
+    const std::filesystem::path cityPath=std::filesystem::path(KIX_SOURCE_DIR)/
+        "app"/"src"/"main"/"assets"/"city.lua";
+    std::ifstream input(cityPath,std::ios::binary);CHECK(input.good());if(!input.good())return;
+    std::ostringstream source;source<<input.rdbuf();
+    kix::LuaRuntime lua;kix::SceneDocument scene;std::string error;
+    const bool loaded=lua.loadScene(source.str(),scene,&error);
+    CHECK(loaded);
+    if(!loaded){std::cerr<<"City Lua error: "<<error<<"\n";return;}
+    const auto vehicles=std::count_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.vehicleEnabled;});
+    const auto traffic=std::count_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.name.rfind("CITY TRAFFIC BODY ",0)==0;});
+    const auto buildings=std::count_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.name.find("BUILDING")!=std::string::npos&&o.collisionEnabled;});
+    const auto roads=std::count_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.name.find("ROAD")!=std::string::npos||
+            o.name.find("AVENUE")!=std::string::npos||o.name.find("BOULEVARD")!=std::string::npos||
+            o.name.find("RAMP")!=std::string::npos||o.name.find("CURVE")!=std::string::npos||
+            o.name.find("CONNECTOR")!=std::string::npos||o.name.find("MEDIAN")!=std::string::npos;});
+    const auto raised=std::count_if(scene.objects.begin(),scene.objects.end(),
+        [](const kix::SceneObjectSpec& o){return o.collisionEnabled&&o.rigidBody.type==kix::RigidBodyType::Static&&o.position.y>1.0f;});
+    CHECK(scene.name=="Kix Metro City");CHECK(vehicles==1);CHECK(traffic==10);
+    CHECK(buildings>=45);CHECK(roads>=15);CHECK(raised>=8);CHECK(scene.objects.size()>100);
+#endif
+}
+
 void testInvalidArguments() {
     bool threw=false;
     try { (void)kix::Quaternion::fromAxisAngle({},1.0f); }
@@ -876,6 +905,7 @@ int main() {
     testSkeletalAnimationPose();
     testTriangleCityCollisionAndCcd();
     testSixOffroadMapAssets();
+    testOpenWorldCityAsset();
     testInvalidArguments();
     if(failures) { std::cerr<<failures<<" test(s) failed.\n"; return 1; }
     std::cout<<"All Kix Engine tests passed.\n";

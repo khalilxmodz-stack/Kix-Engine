@@ -1052,6 +1052,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     std::array<Vector3,4> arms{},forward{},right{},contactNormals{};
     std::array<RaycastHit,4> wheelHits{};
     std::array<bool,4> grounded{};
+    state.tireSlip=0.0f;
     for(std::size_t i=0;i<4;++i) {
         const Vector3 localWheelOffset{config_.wheelOffsets[i].x*bodyScale.x,
                                        config_.wheelOffsets[i].y*bodyScale.y,
@@ -1061,6 +1062,8 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float rayLength=rayStart+wheelRadius+suspensionRest+suspensionTravel;
         grounded[i]=PhysicsWorld::raycastStatic(scene,wheelOrigin,rayDirection,rayLength,
                                                 wheelHits[i],groundY,0.55f);
+        state.wheelGrounded[i]=grounded[i];
+        if(!grounded[i])state.wheelAngularSpeed[i]=-forwardSpeed/std::max(wheelRadius,0.12f);
         float suspensionDistance=suspensionRest+suspensionTravel;
         if(grounded[i])suspensionDistance=wheelHits[i].distance-rayStart-wheelRadius;
         compress[i]=grounded[i]?std::clamp(suspensionRest-suspensionDistance,
@@ -1175,6 +1178,8 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float limit=grip*normal;
         // Non-linear slip-angle response: lateral grip builds progressively, then saturates as the tyre slides.
         const float slipAngle=std::atan2(lateral,std::max(std::abs(longitudinal),2.2f));
+        state.wheelAngularSpeed[i]=-longitudinal/std::max(wheelRadius,0.12f);
+        state.tireSlip=std::max(state.tireSlip,std::clamp(std::abs(slipAngle),0.0f,1.0f));
         float side=-limit*std::sin(1.30f*std::atan(
             std::max(1.0f,config_.corneringStiffness*0.55f)*slipAngle));
         drive=std::clamp(drive,-limit,limit);
@@ -1208,6 +1213,11 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const float angularSpeed=state.angularVelocity.length();
     if(angularSpeed>5.5f)state.angularVelocity=state.angularVelocity*(5.5f/angularSpeed);
     const Vector3 previousPosition=body->position;
+    for(std::size_t wheel=0;wheel<4;++wheel) {
+        if(!state.wheelGrounded[wheel])state.wheelAngularSpeed[wheel]*=std::exp(-0.65f*dt);
+        state.wheelSpinRadians[wheel]=std::remainder(
+            state.wheelSpinRadians[wheel]+state.wheelAngularSpeed[wheel]*dt,2.0f*pi);
+    }
     body->rigidBody.angularVelocity=state.angularVelocity;
     body->position+=state.linearVelocity*dt;
     continuousCollisionMove(scene,*body,previousPosition,body->position,state.linearVelocity);
