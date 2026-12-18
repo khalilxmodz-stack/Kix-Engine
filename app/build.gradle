@@ -65,7 +65,7 @@ tasks.register('prepareKixModelAssets') {
             into modelRoot
         }
         def modelFiles = fileTree(modelRoot).files.sort { it.path }
-        def manifest = new File(modelRoot, '.asset_manifest.txt')
+        def manifest = new File(modelRoot, 'asset_manifest.txt')
         manifest.parentFile.mkdirs()
         manifest.text = modelFiles.collect { it.path.substring(modelRoot.path.length() + 1) }.join(System.lineSeparator()) + System.lineSeparator()
         def count = modelFiles.size()
