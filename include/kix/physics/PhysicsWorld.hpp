@@ -41,15 +41,16 @@ private:
 struct VehicleConfig {
     float mass{1380},wheelRadius{0.34f},suspensionRestLength{0.34f},suspensionTravel{0.22f};
     float springStrength{35000},damperStrength{4700},antiRollStrength{9500};
-    float tireFriction{1.18f},corneringStiffness{6.6f},engineForce{8200},brakeForce{12500};
-    float handbrakeGrip{0.28f},maxSteerRadians{0.56f},steeringResponse{7.5f};
+    float tireFriction{1.08f},corneringStiffness{5.8f},engineForce{8200},brakeForce{12500};
+    float handbrakeGrip{0.28f},maxSteerRadians{0.46f},steeringResponse{7.5f};
+    float uprightStrength{9.5f},uprightDamping{4.2f},maxBodyTiltDegrees{28.0f};
     float maxSpeed{38.0f},aerodynamicDrag{0.42f},rollingResistance{70.0f};
     float downforceCoefficient{0.85f};
     float raycastStartOffset{0.08f};
     // First axle is the front (-Z); rear axle is driven (+Z).
     std::array<Vector3,4> wheelOffsets{{
-        {-0.78f,-0.18f,-1.18f},{0.78f,-0.18f,-1.18f},
-        {-0.78f,-0.18f,1.18f},{0.78f,-0.18f,1.18f}}};
+        {-0.86f,-0.18f,-1.18f},{0.86f,-0.18f,-1.18f},
+        {-0.86f,-0.18f,1.18f},{0.86f,-0.18f,1.18f}}};
 };
 struct VehicleInput { float throttle{0},brake{0},steering{0},handbrake{0}; };
 struct VehicleState {

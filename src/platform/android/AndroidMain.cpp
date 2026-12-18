@@ -65,6 +65,7 @@ struct AppState {
     std::vector<float> npcImpactHold;
     int draggingAxis{-1};
     float lastFrameTime{0.0f};
+    float smoothedFps{0.0f};
     std::vector<kix::Vector3> velocities;
     bool touchActive{false};
     bool draggingPrimitive{false};
@@ -860,6 +861,17 @@ void android_main(android_app* app) {
     }
     if(migratedLegacy) loadedScene=true;
     else loadedScene=state.lua.loadScene(source,state.scene,&error);
+    // Replace only the previous bundled city-drive demo; preserve user-authored scenes.
+    if(loadedScene && state.scene.name=="Kix City Drive") {
+        const std::string updatedSource=readAsset(app->activity->assetManager,"scene.lua");
+        kix::SceneDocument updatedScene;
+        std::string migrationError;
+        if(state.lua.loadScene(updatedSource,updatedScene,&migrationError)) {
+            state.scene=std::move(updatedScene);
+            if(saveScene(state)) KIX_LOGI("KIX_DEFAULT_SCENE_MIGRATED: car-only vehicle test track");
+            else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_SAVE_FAILED");
+        } else KIX_LOGE("KIX_DEFAULT_SCENE_MIGRATION_FAILED: %s",migrationError.c_str());
+    }
     if(!loadedScene) {
         KIX_LOGE("Could not load scene.lua: %s",error.c_str());
         state.scene=kix::SceneDocument{};
@@ -901,6 +913,11 @@ void android_main(android_app* app) {
             const float now=elapsed(state.start);
             const float delta=state.lastFrameTime>0.0f?std::clamp(now-state.lastFrameTime,0.0f,0.1f):0.0f;
             state.lastFrameTime=now;
+            if(delta>0.0001f) {
+                const float instantFps=1.0f/delta;
+                state.smoothedFps=state.smoothedFps>0.0f
+                    ? state.smoothedFps*0.88f+instantFps*0.12f : instantFps;
+            }
             if(state.running) {
                 // VehicleDynamics integrates the player chassis; PhysicsWorld resolves its
                 // contacts with barriers and other bodies after wheel forces are applied.
@@ -997,7 +1014,7 @@ void android_main(android_app* app) {
                                          state.steerLeftPressed,state.steerRightPressed,
                                          state.throttlePressed,state.brakePressed,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
-                                         state.pointerX,state.pointerY);
+                                         state.pointerX,state.pointerY,state.smoothedFps);
             if(!state.firstFrameLogged) {
                 KIX_LOGI("KIX_FIRST_FRAME_RENDERED");
                 state.firstFrameLogged=true;

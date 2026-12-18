@@ -905,6 +905,10 @@ VehicleDynamics::VehicleDynamics(VehicleConfig c) noexcept:config_(c){
     config_.suspensionTravel=std::clamp(c.suspensionTravel,0.05f,0.5f);
     config_.springStrength=std::clamp(c.springStrength,5000.0f,100000.0f);
     config_.damperStrength=std::clamp(c.damperStrength,200.0f,18000.0f);
+    config_.antiRollStrength=std::clamp(c.antiRollStrength,2000.0f,30000.0f);
+    config_.uprightStrength=std::clamp(c.uprightStrength,1.0f,35.0f);
+    config_.uprightDamping=std::clamp(c.uprightDamping,0.1f,18.0f);
+    config_.maxBodyTiltDegrees=std::clamp(c.maxBodyTiltDegrees,12.0f,45.0f);
     config_.tireFriction=std::clamp(c.tireFriction,0.3f,2.5f);
     config_.corneringStiffness=std::clamp(c.corneringStiffness,1.0f,14.0f);
     config_.engineForce=std::clamp(c.engineForce,1000.0f,30000.0f);
@@ -1009,7 +1013,10 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
                                (driven?config_.brakeForce*hand*0.45f:0.0f);
             drive-=std::clamp(longitudinal*config_.mass*0.9f,-amount,amount);
         }
-        const float grip=config_.tireFriction*
+        float surfaceFriction=1.0f;
+        if(const SceneObjectSpec* surface=scene.findObject(wheelHits[i].objectId))
+            surfaceFriction=std::clamp(surface->rigidBody.friction,0.05f,1.8f);
+        const float grip=config_.tireFriction*surfaceFriction*
             (driven?1.0f-hand*(1.0f-config_.handbrakeGrip):1.0f);
         const float normal=normalLoad[i];
         const float limit=grip*normal;
@@ -1023,6 +1030,23 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     }
     state.linearVelocity+=total*(dt/config_.mass);
     state.angularVelocity+=torque*(dt/(config_.mass*0.72f));
+
+    // Four-wheel support alignment and a damped upright spring prevent steering
+    // impulses from rolling the chassis over on flat or mildly banked test roads.
+    Vector3 supportUp{};
+    for(std::size_t i=0;i<4;++i)if(grounded[i])supportUp+=contactNormals[i];
+    if(supportUp.lengthSquared()>1.0e-6f) {
+        supportUp=supportUp.normalized();
+        const Vector3 worldUp{0.0f,1.0f,0.0f};
+        if(Vector3::dot(supportUp,worldUp)<0.55f)supportUp=worldUp;
+        const Vector3 tiltError=Vector3::cross(chassisUp,supportUp);
+        const float yawRate=Vector3::dot(state.angularVelocity,supportUp);
+        const Vector3 yawVelocity=supportUp*yawRate;
+        const Vector3 tiltVelocity=state.angularVelocity-yawVelocity;
+        state.angularVelocity=yawVelocity+
+            tiltVelocity*std::exp(-config_.uprightDamping*dt)+
+            tiltError*(config_.uprightStrength*dt);
+    }
     state.linearVelocity=state.linearVelocity*std::exp(-0.025f*dt);
     state.angularVelocity=state.angularVelocity*std::exp(-0.08f*dt);
     const Vector3 previousPosition=body->position;
@@ -1031,6 +1055,22 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     continuousCollisionMove(scene,*body,previousPosition,body->position,state.linearVelocity);
     state.angularVelocity=body->rigidBody.angularVelocity;
     body->rotationDegrees+=state.angularVelocity*(dt*rad);
+    const float maxTilt=config_.maxBodyTiltDegrees;
+    if(body->rotationDegrees.x>maxTilt) {
+        body->rotationDegrees.x=maxTilt;
+        if(state.angularVelocity.x>0.0f)state.angularVelocity.x=0.0f;
+    } else if(body->rotationDegrees.x<-maxTilt) {
+        body->rotationDegrees.x=-maxTilt;
+        if(state.angularVelocity.x<0.0f)state.angularVelocity.x=0.0f;
+    }
+    if(body->rotationDegrees.z>maxTilt) {
+        body->rotationDegrees.z=maxTilt;
+        if(state.angularVelocity.z>0.0f)state.angularVelocity.z=0.0f;
+    } else if(body->rotationDegrees.z<-maxTilt) {
+        body->rotationDegrees.z=-maxTilt;
+        if(state.angularVelocity.z<0.0f)state.angularVelocity.z=0.0f;
+    }
+    body->rigidBody.angularVelocity=state.angularVelocity;
     return true;
 }
 } // namespace kix

@@ -1053,7 +1053,7 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
                                  bool moveMode,bool running,bool colorPaletteMode,
                                  bool steerLeftPressed,bool steerRightPressed,
                                  bool throttlePressed,bool brakePressed,
-                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY) {
+                                 bool draggingPrimitive,int primitiveType,float pointerX,float pointerY,float fps) {
     if(!uiProgram_||!uiVertexArray_) return;
     if(running) {
         std::vector<UiVertex> controls;
@@ -1061,6 +1061,9 @@ void GLES3Renderer::drawEditorUI(const SceneDocument& scene,int selectedIndex,in
         const float w=static_cast<float>(width_),h=static_cast<float>(height_);
         addRect(controls,0.0f,0.0f,w,48.0f,0.035f,0.045f,0.060f,0.72f,width_,height_);
         addText(controls,"KIX DRIVE",14.0f,19.0f,1.1f,0.62f,0.82f,1.0f,width_,height_);
+        char fpsLabel[24]{};
+        std::snprintf(fpsLabel,sizeof(fpsLabel),"FPS %.0f",static_cast<double>(std::max(0.0f,fps)));
+        addText(controls,fpsLabel,112.0f,19.0f,1.0f,0.45f,0.92f,0.66f,width_,height_);
         addRect(controls,w-86.0f,6.0f,78.0f,36.0f,0.52f,0.13f,0.11f,0.96f,width_,height_);
         addText(controls,"STOP",w-72.0f,20.0f,1.0f,1.0f,1.0f,1.0f,width_,height_);
         const float cy=h-100.0f;

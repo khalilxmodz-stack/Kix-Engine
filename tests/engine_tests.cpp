@@ -422,6 +422,16 @@ void testFourWheelVehicleDynamics() {
     input.throttle=0.0f;input.brake=1.0f;const float before=state.linearVelocity.length();
     for(int i=0;i<60;++i)CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
     CHECK(state.linearVelocity.length()<before);
+
+    // Repeated steering at speed must not roll or pitch the chassis past its limit.
+    input.brake=0.0f;
+    input.throttle=0.65f;
+    for(int i=0;i<600;++i) {
+        input.steering=(i%120<60)?1.0f:-1.0f;
+        CHECK(vehicle.step(scene,scene.objects[0].id,input,state,1.0f/60.0f,-1.0f));
+        CHECK(std::abs(scene.objects[0].rotationDegrees.x)<=28.1f);
+        CHECK(std::abs(scene.objects[0].rotationDegrees.z)<=28.1f);
+    }
 }
 
 
