@@ -39,10 +39,12 @@ private:
     bool grounded_{false},jumpRequested_{false};
 };
 struct VehicleConfig {
-    float mass{1250},wheelRadius{0.34f},suspensionRestLength{0.34f},suspensionTravel{0.22f};
-    float springStrength{32000},damperStrength{4200},antiRollStrength{8500};
-    float tireFriction{1.15f},corneringStiffness{5.8f},engineForce{6800},brakeForce{10500};
-    float handbrakeGrip{0.32f},maxSteerRadians{0.58f},steeringResponse{6.0f};
+    float mass{1380},wheelRadius{0.34f},suspensionRestLength{0.34f},suspensionTravel{0.22f};
+    float springStrength{35000},damperStrength{4700},antiRollStrength{9500};
+    float tireFriction{1.18f},corneringStiffness{6.6f},engineForce{8200},brakeForce{12500};
+    float handbrakeGrip{0.28f},maxSteerRadians{0.56f},steeringResponse{7.5f};
+    float maxSpeed{38.0f},aerodynamicDrag{0.42f},rollingResistance{70.0f};
+    float downforceCoefficient{0.85f};
     float raycastStartOffset{0.08f};
     // First axle is the front (-Z); rear axle is driven (+Z).
     std::array<Vector3,4> wheelOffsets{{
