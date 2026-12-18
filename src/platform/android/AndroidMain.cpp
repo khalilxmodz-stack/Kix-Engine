@@ -325,7 +325,7 @@ void loadSceneModels(android_app* app,AppState& state) {
              object.name=="BMW M3 Touring")) {
             object.modelPath="models/bomb/new_car/scene.gltf";
             object.name="Offroad Car";
-            object.rigidBody.colliderHalfExtents={0.82f,0.44f,1.10f};
+            object.colliderHalfExtents={0.82f,0.44f,1.10f};
             migratedVehicleAsset=true;
         }
     }
