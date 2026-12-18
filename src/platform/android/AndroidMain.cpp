@@ -53,13 +53,15 @@ struct AppState {
     bool running{false};
     bool colorPaletteMode{false};
     bool luaScriptFailed{false};
-    bool joystickActive{false};
-    int joystickPointerId{-1};
+    int steerLeftPointerId{-1};
+    int steerRightPointerId{-1};
     int throttlePointerId{-1};
     int brakePointerId{-1};
+    bool steerLeftPressed{false};
+    bool steerRightPressed{false};
     bool throttlePressed{false};
     bool brakePressed{false};
-    float joystickX{0.0f},joystickY{0.0f};
+    float steeringInput{0.0f};
     std::vector<float> npcImpactHold;
     int draggingAxis{-1};
     float lastFrameTime{0.0f};
@@ -120,15 +122,9 @@ bool saveScene(const AppState& state) {
     }
     return true;
 }
-void updateJoystick(AppState& state,float x,float y,int screenHeight) {
-    const float centerX=78.0f;
-    const float centerY=static_cast<float>(screenHeight)-105.0f;
-    float dx=(x-centerX)/45.0f;
-    float dy=(centerY-y)/45.0f;
-    const float magnitude=std::sqrt(dx*dx+dy*dy);
-    if(magnitude>1.0f){dx/=magnitude;dy/=magnitude;}
-    state.joystickX=std::clamp(dx,-1.0f,1.0f);
-    state.joystickY=std::clamp(dy,-1.0f,1.0f);
+void updateSteeringInput(AppState& state) noexcept {
+    state.steeringInput=(state.steerRightPressed?1.0f:0.0f)-
+                        (state.steerLeftPressed?1.0f:0.0f);
 }
 
 bool copyBundledAssetTree(AAssetManager* manager,const std::string& assetDirectory,
@@ -233,7 +229,7 @@ void installBundledModels(android_app* app) {
     const std::string root=external&&*external?external:(internal?internal:"");
     if(root.empty())return;
     std::size_t copied=0;
-    const std::string manifest=readAsset(app->activity->assetManager,"kixEngine/.asset_manifest.txt");
+    const std::string manifest=readAsset(app->activity->assetManager,"bomb/.asset_manifest.txt");
     bool ok=!manifest.empty();
     if(ok) {
         std::istringstream entries(manifest);
@@ -244,15 +240,15 @@ void installBundledModels(android_app* app) {
             if(relative.is_absolute()||relativePath.find("..")!=std::string::npos) {
                 ok=false;continue;
             }
-            const std::string assetPath="kixEngine/"+relative.generic_string();
-            const std::string outputPath=root+"/models/kixEngine/"+relative.generic_string();
+            const std::string assetPath="bomb/"+relative.generic_string();
+            const std::string outputPath=root+"/models/bomb/"+relative.generic_string();
             if(!copyBundledAssetFile(app->activity->assetManager,assetPath,outputPath,copied))
                 ok=false;
         }
     } else {
         // Compatibility fallback for debug runs before the asset manifest is generated.
-        ok=copyBundledAssetTree(app->activity->assetManager,"kixEngine",
-                                root+"/models/kixEngine",copied);
+        ok=copyBundledAssetTree(app->activity->assetManager,"bomb",
+                                root+"/models/bomb",copied);
     }
     KIX_LOGI("KIX_BUNDLED_MODELS: copied=%zu status=%s manifest=%s",
              copied,ok?"ready":"incomplete",manifest.empty()?"missing":"ok");
@@ -490,9 +486,11 @@ void handleEditorAction(android_app* app,AppState& state,int action) {
         if(state.running)state.moveMode=false;
         state.velocities.assign(state.scene.objects.size(),kix::Vector3{});
         state.npcImpactHold.assign(state.scene.objects.size(),0.0f);
-        state.joystickPointerId=-1;state.throttlePointerId=-1;state.brakePointerId=-1;
-        state.joystickActive=false;state.throttlePressed=false;state.brakePressed=false;
-        state.joystickX=state.joystickY=0.0f;
+        state.steerLeftPointerId=-1;state.steerRightPointerId=-1;
+        state.throttlePointerId=-1;state.brakePointerId=-1;
+        state.steerLeftPressed=false;state.steerRightPressed=false;
+        state.throttlePressed=false;state.brakePressed=false;
+        state.steeringInput=0.0f;
         state.vehicleState=kix::VehicleState{};
         state.lastFrameTime=0.0f;
         KIX_LOGI(state.running?"Scene simulation started":"Scene simulation stopped");
@@ -566,16 +564,14 @@ int32_t onInput(android_app* app,AInputEvent* event) {
     const int pointerIndex=(AMotionEvent_getAction(event)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
     const float x=AMotionEvent_getX(event,0),y=AMotionEvent_getY(event,0);
     const int screenWidth=ANativeWindow_getWidth(app->window);
-    const int screenHeight=ANativeWindow_getHeight(app->window);
     const float viewLeft=static_cast<float>(state->renderer.leftPanelWidth());
     const float viewRight=static_cast<float>(screenWidth-state->renderer.rightPanelWidth());
     const auto releaseRunPointer=[&](int id) {
         if(id==state->throttlePointerId){state->throttlePointerId=-1;state->throttlePressed=false;}
         if(id==state->brakePointerId){state->brakePointerId=-1;state->brakePressed=false;}
-        if(id==state->joystickPointerId) {
-            state->joystickPointerId=-1;state->joystickActive=false;
-            state->joystickX=state->joystickY=0.0f;
-        }
+        if(id==state->steerLeftPointerId){state->steerLeftPointerId=-1;state->steerLeftPressed=false;}
+        if(id==state->steerRightPointerId){state->steerRightPointerId=-1;state->steerRightPressed=false;}
+        updateSteeringInput(*state);
     };
     const auto claimRunPointer=[&](int index)->bool {
         if(index<0||static_cast<std::size_t>(index)>=pointerCount)return false;
@@ -588,10 +584,13 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         if(control==1&&state->throttlePointerId<0) {
             state->throttlePointerId=id;state->throttlePressed=true;return true;
         }
-        const float dx=px-78.0f,dy=py-(static_cast<float>(screenHeight)-105.0f);
-        if(dx*dx+dy*dy<=82.0f*82.0f&&state->joystickPointerId<0) {
-            state->joystickPointerId=id;state->joystickActive=true;
-            updateJoystick(*state,px,py,screenHeight);return true;
+        if(control==2&&state->steerLeftPointerId<0) {
+            state->steerLeftPointerId=id;state->steerLeftPressed=true;
+            updateSteeringInput(*state);return true;
+        }
+        if(control==3&&state->steerRightPointerId<0) {
+            state->steerRightPointerId=id;state->steerRightPressed=true;
+            updateSteeringInput(*state);return true;
         }
         return false;
     };
@@ -625,19 +624,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
         state->pinchDistance=pointerDistance(event);return 1;
     }
     if(action==AMOTION_EVENT_ACTION_MOVE) {
-        if(state->running) {
-            if(state->joystickPointerId>=0) {
-                int index=-1;
-                for(std::size_t i=0;i<AMotionEvent_getPointerCount(event);++i) {
-                    if(AMotionEvent_getPointerId(event,i)==state->joystickPointerId) {
-                        index=static_cast<int>(i);break;
-                    }
-                }
-                if(index>=0)updateJoystick(*state,AMotionEvent_getX(event,static_cast<std::size_t>(index)),
-                                           AMotionEvent_getY(event,static_cast<std::size_t>(index)),screenHeight);
-            }
-            return 1;
-        }
+        if(state->running)return 1;
         if(!state->touchActive)return 0;
         state->pointerX=x;state->pointerY=y;
         if(pointerCount>=2U) {
@@ -683,10 +670,11 @@ int32_t onInput(android_app* app,AInputEvent* event) {
                 if(state->pressedAction==3&&std::abs(x-state->downX)<18.0f&&
                    std::abs(y-state->downY)<18.0f)handleEditorAction(app,*state,3);
             } else {
-                state->joystickPointerId=-1;state->joystickActive=false;
+                state->steerLeftPointerId=-1;state->steerRightPointerId=-1;
                 state->throttlePointerId=-1;state->brakePointerId=-1;
+                state->steerLeftPressed=false;state->steerRightPressed=false;
                 state->throttlePressed=false;state->brakePressed=false;
-                state->joystickX=state->joystickY=0.0f;
+                updateSteeringInput(*state);
             }
             state->touchActive=false;state->pressedAction=-1;return 1;
         }
@@ -703,8 +691,7 @@ int32_t onInput(android_app* app,AInputEvent* event) {
                 if(picked>=0)selectObject(*state,picked);
             }
         }
-        state->touchActive=false;state->joystickActive=false;state->joystickPointerId=-1;
-        state->joystickX=state->joystickY=0.0f;state->pressedAction=-1;
+        state->touchActive=false;state->pressedAction=-1;
         state->draggingPrimitive=false;state->draggedPrimitiveType=-1;
         state->draggingAxis=-1;state->pinchDistance=0.0f;return 1;
     }
@@ -894,7 +881,7 @@ void android_main(android_app* app) {
                     state.vehicleState.angularVelocity=object.rigidBody.angularVelocity;
                     kix::VehicleInput input;
                     input.throttle=state.throttlePressed?1.0f:0.0f;
-                    input.steering=std::clamp(-state.joystickX,-1.0f,1.0f);
+                    input.steering=std::clamp(-state.steeringInput,-1.0f,1.0f);
                     input.brake=state.brakePressed?1.0f:0.0f;
                     input.handbrake=0.0f;
                     if(!state.vehicle.step(state.scene,object.id,input,state.vehicleState,delta,-1.0f))
@@ -912,10 +899,24 @@ void android_main(android_app* app) {
                     if(!npc.npcEnabled)continue;
                     const kix::Vector3 before=i<previousVelocities.size()?previousVelocities[i]:kix::Vector3{};
                     const kix::Vector3 after=i<state.velocities.size()?state.velocities[i]:kix::Vector3{};
-                    if((after-before).length()>1.0f)state.npcImpactHold[i]=2.0f;
-                    else state.npcImpactHold[i]=std::max(0.0f,state.npcImpactHold[i]-delta);
-                    // Let the capsule and the glTF skeleton tumble on impact, then softly
-                    // restore an upright stance instead of snapping the character instantly.
+                    const kix::Vector3 impactDelta=after-before;
+                    const float impactSpeed=impactDelta.length();
+                    if(impactSpeed>0.95f) {
+                        state.npcImpactHold[i]=std::clamp(0.70f+impactSpeed*0.22f,0.8f,4.0f);
+                        kix::Vector3 pushDirection{impactDelta.x,0.0f,impactDelta.z};
+                        if(pushDirection.lengthSquared()>1.0e-4f) {
+                            pushDirection=pushDirection.normalized();
+                            const kix::Vector3 toppleAxis=kix::Vector3::cross(
+                                kix::Vector3{0.0f,1.0f,0.0f},pushDirection).normalized();
+                            const float fallImpulse=std::clamp((impactSpeed-0.7f)*0.42f,0.25f,5.5f);
+                            npc.rigidBody.angularVelocity+=toppleAxis*fallImpulse;
+                            npc.rigidBody.angularDamping=std::clamp(0.72f-impactSpeed*0.025f,0.24f,0.70f);
+                        }
+                    } else {
+                        state.npcImpactHold[i]=std::max(0.0f,state.npcImpactHold[i]-delta);
+                    }
+                    // Fast impacts cause a stronger directional fall; recovery starts only
+                    // after the impact-dependent knockdown period has elapsed.
                     if(state.npcImpactHold[i]<=0.0f) {
                         const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
                             npc.rotationDegrees*(3.1415926535f/180.0f));
@@ -923,6 +924,7 @@ void android_main(android_app* app) {
                         const kix::Vector3 tilt=kix::Vector3::cross(currentUp,{0.0f,1.0f,0.0f});
                         npc.rigidBody.angularVelocity.x+=(tilt.x*7.0f-npc.rigidBody.angularVelocity.x*2.2f)*delta;
                         npc.rigidBody.angularVelocity.z+=(tilt.z*7.0f-npc.rigidBody.angularVelocity.z*2.2f)*delta;
+                        npc.rigidBody.angularDamping=0.72f;
                     }
                 }
 
@@ -950,8 +952,8 @@ void android_main(android_app* app) {
             }
             if(state.running&&!state.luaScriptFailed) {
                 std::string luaError;
-                if(!state.lua.update(delta,state.scene,state.selectedIndex,state.joystickX,state.joystickY,
-                                     state.joystickActive,state.throttlePressed?1.0f:0.0f,
+                if(!state.lua.update(delta,state.scene,state.selectedIndex,state.steeringInput,0.0f,
+                                     (state.steerLeftPressed||state.steerRightPressed),state.throttlePressed?1.0f:0.0f,
                                      state.brakePressed?1.0f:0.0f,&luaError)) {
                     KIX_LOGE("KIX_LUA_RUNTIME_ERROR: %s",luaError.c_str());
                     state.luaScriptFailed=true;
@@ -962,7 +964,7 @@ void android_main(android_app* app) {
             state.renderer.draw(state.scene,now);
             state.renderer.drawEditorUI(state.scene,state.selectedIndex,state.activeAxis,state.moveMode,
                                          state.running,state.colorPaletteMode,
-                                         state.joystickX,state.joystickY,state.joystickActive,
+                                         state.steerLeftPressed,state.steerRightPressed,
                                          state.throttlePressed,state.brakePressed,
                                          state.draggingPrimitive,state.draggedPrimitiveType,
                                          state.pointerX,state.pointerY);
