@@ -1169,7 +1169,7 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         const float limit=grip*normal;
         // Non-linear slip-angle response: lateral grip builds progressively, then saturates as the tyre slides.
         const float slipAngle=std::atan2(lateral,std::max(std::abs(longitudinal),2.2f));
-        const float side=-limit*std::sin(1.30f*std::atan(
+        float side=-limit*std::sin(1.30f*std::atan(
             std::max(1.0f,config_.corneringStiffness*0.55f)*slipAngle));
         drive=std::clamp(drive,-limit,limit);
         const float combined=std::sqrt(side*side+drive*drive);
