@@ -1019,10 +1019,12 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                     const float wheelY=-0.50f-vehicleSuspensionRestLength_+
                                        vehicleSuspensionCompression_[wheel];
                     const float steer=wheel<2U?vehicleSteeringAngle_:0.0f;
+                    // Spin around the cylinder's axle first, align its axle to X,
+                    // then apply steering to the complete front-wheel assembly.
                     const Quaternion wheelRotation=
                         Quaternion::fromEulerRadians({0.0f,steer,0.0f})*
-                        Quaternion::fromEulerRadians({0.0f,vehicleWheelSpinRadians_,0.0f})*
-                        Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f});
+                        Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f})*
+                        Quaternion::fromEulerRadians({0.0f,vehicleWheelSpinRadians_,0.0f});
                     drawFallbackPart(3,rubber,{xSide,wheelY,zSide},{tireRadius,tireWidth,tireRadius},wheelRotation);
                     drawFallbackPart(3,rim,{xSide+side*tireWidth*0.56f,wheelY,zSide},
                                      {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
