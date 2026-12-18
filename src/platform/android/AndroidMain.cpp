@@ -915,7 +915,7 @@ void android_main(android_app* app) {
     else loadedScene=state.lua.loadScene(source,state.scene,&error);
     // Upgrade both earlier bundled driving scenes. Keep the car's saved slider size.
     const bool bundledDemoScene=state.scene.name=="Kix City Drive"||
-        (state.scene.name=="Kix Vehicle Test Track"&&state.scene.objects.size()<=48U);
+        state.scene.name=="Kix Vehicle Test Track";
     if(loadedScene&&bundledDemoScene) {
         float savedCarScale=1.0f;
         for(const auto& object:state.scene.objects)if(object.vehicleEnabled) {

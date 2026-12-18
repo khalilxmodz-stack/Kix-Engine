@@ -419,6 +419,7 @@ bool GLES3Renderer::loadModel(const std::string& name,const ImportedModel& model
         if(error)*error="Every imported mesh failed to upload to OpenGL";
         return false;
     }
+    candidate.rig.modelTransform=model.modelTransform;
     candidate.rig.nodes=model.nodes;
     candidate.rig.skins=model.skins;
     candidate.rig.animations=model.animations;

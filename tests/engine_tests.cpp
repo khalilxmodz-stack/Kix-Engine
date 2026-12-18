@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -364,14 +365,35 @@ void testModelImporters() {
                 }));
             CHECK(texturedMaterials>=30U);
             CHECK(decodedImages>=25U);
+            std::vector<kix::Matrix4> importedNodeWorld(newCar.nodes.size(),kix::Matrix4::identity());
+            std::vector<unsigned char> nodeState(newCar.nodes.size(),0U);
+            std::function<void(std::size_t)> buildImportedWorld=[&](std::size_t index) {
+                if(index>=newCar.nodes.size()||nodeState[index]==2U)return;
+                if(nodeState[index]==1U)return;
+                nodeState[index]=1U;
+                const int parent=newCar.nodes[index].parentIndex;
+                if(parent>=0&&static_cast<std::size_t>(parent)<newCar.nodes.size()) {
+                    buildImportedWorld(static_cast<std::size_t>(parent));
+                    importedNodeWorld[index]=importedNodeWorld[static_cast<std::size_t>(parent)]*
+                                              newCar.nodes[index].matrix;
+                } else importedNodeWorld[index]=newCar.nodes[index].matrix;
+                nodeState[index]=2U;
+            };
+            for(std::size_t i=0;i<newCar.nodes.size();++i)buildImportedWorld(i);
             kix::Vector3 low{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
                              std::numeric_limits<float>::max()};
             kix::Vector3 high{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
                               -std::numeric_limits<float>::max()};
-            for(const auto& primitive:newCar.primitives)for(const auto& vertex:primitive.mesh.vertices) {
-                low.x=std::min(low.x,vertex.position.x);low.y=std::min(low.y,vertex.position.y);
-                low.z=std::min(low.z,vertex.position.z);high.x=std::max(high.x,vertex.position.x);
-                high.y=std::max(high.y,vertex.position.y);high.z=std::max(high.z,vertex.position.z);
+            for(const auto& primitive:newCar.primitives) {
+                const kix::Matrix4 node=primitive.nodeIndex>=0&&
+                    static_cast<std::size_t>(primitive.nodeIndex)<importedNodeWorld.size()
+                    ?importedNodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]
+                    :kix::Matrix4::identity();
+                for(const auto& vertex:primitive.mesh.vertices) {
+                    const kix::Vector3 p=newCar.modelTransform.transformPoint(node.transformPoint(vertex.position));
+                    low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);low.z=std::min(low.z,p.z);
+                    high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);high.z=std::max(high.z,p.z);
+                }
             }
             CHECK(high.x-low.x>2.5f);
             CHECK(high.y-low.y>1.5f);
