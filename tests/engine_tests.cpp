@@ -843,7 +843,9 @@ void testSixOffroadMapAssets() {
     for(const char* file:mapFiles) {
         std::ifstream input(mapDirectory/file,std::ios::binary);CHECK(input.good());if(!input.good())continue;
         std::ostringstream source;source<<input.rdbuf();kix::SceneDocument scene;std::string error;
-        CHECK(lua.loadScene(source.str(),scene,&error));
+        const bool loaded=lua.loadScene(source.str(),scene,&error);
+        CHECK(loaded);
+        if(!loaded) { std::cerr<<"Map Lua error ("<<file<<"): "<<error<<"\\n"; continue; }
         const auto vehicleCount=std::count_if(scene.objects.begin(),scene.objects.end(),
             [](const kix::SceneObjectSpec& object){return object.vehicleEnabled;});
         const auto roadCount=std::count_if(scene.objects.begin(),scene.objects.end(),

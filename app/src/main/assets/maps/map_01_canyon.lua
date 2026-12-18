@@ -26,7 +26,7 @@ scene={name="Kix Canyon Run",skybox=true,camera={position={x=0,y=5.5,z=29},targe
  road("CANYON RUNOUT",0,-0.08,-338,14,0.16,14,0,0,0,1.00,0.17,0.19,0.22),
  road("SIDE CLIFF BRIDGE",52,0.90,-62,8,0.16,16,8,0,0,0.90,0.36,0.30,0.24),
  road("SIDE BRIDGE DECK",52,3.15,-92,8,0.16,14,0,0,0,0.96,0.31,0.27,0.23),
- road("SIDE BRIDGE DROP",52,0.90,-122,8,0.16,16,-8,0,0,0.92,0.36,0.30,0.24)
+ road("SIDE BRIDGE DROP",52,0.90,-122,8,0.16,16,-8,0,0,0.92,0.36,0.30,0.24),
  prop("WEST CANYON WALL","cube",-34,16,-120,8,18,170,0.38,0.23,0.16),
  prop("EAST CANYON WALL","cube",34,18,-130,8,20,180,0.44,0.26,0.17),
  prop("FAR BUTTE","cone",-62,30,-165,25,30,24,0.47,0.25,0.17),

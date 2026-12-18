@@ -25,7 +25,7 @@ scene={name="Kix Volcano Rim",skybox=true,camera={position={x=0,y=5.8,z=29},targ
  road("VOLCANO RUNOUT",0,-0.08,-366,15,0.16,16,0,0,0,0.98,0.20,0.18,0.17),
  road("ASH BRIDGE",58,1.2,-85,8,0.16,16,9,0,0,0.84,0.35,0.30,0.27),
  road("ASH BRIDGE DECK",58,3.75,-115,9,0.16,14,0,0,0,0.90,0.29,0.24,0.21),
- road("ASH BRIDGE DROP",58,1.2,-145,8,0.16,16,-9,0,0,0.84,0.35,0.30,0.27)
+ road("ASH BRIDGE DROP",58,1.2,-145,8,0.16,16,-9,0,0,0.84,0.35,0.30,0.27),
  prop("VOLCANO CONE","cone",92,46,-170,44,46,42,0.25,0.19,0.17),
  prop("CRATER INNER ROCK","cone",92,24,-170,23,24,21,0.62,0.19,0.10),
  prop("OBSIDIAN SPIRE","cone",-52,34,-242,22,34,20,0.22,0.20,0.21),

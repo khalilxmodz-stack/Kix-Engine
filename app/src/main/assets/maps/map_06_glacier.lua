@@ -25,7 +25,7 @@ scene={name="Kix Glacier Run",skybox=true,camera={position={x=0,y=5.7,z=29},targ
  road("ICE RUNOUT",0,-0.08,-366,14,0.16,16,0,0,0,0.24,0.48,0.66,0.77),
  road("FROZEN BRIDGE RISE",54,1.55,-70,8,0.16,18,10,0,0,0.36,0.48,0.68,0.80),
  road("FROZEN BRIDGE DECK",54,4.75,-106,9,0.16,18,0,0,0,0.30,0.59,0.76,0.86),
- road("FROZEN BRIDGE FALL",54,1.55,-142,8,0.16,18,-10,0,0,0.35,0.47,0.67,0.79)
+ road("FROZEN BRIDGE FALL",54,1.55,-142,8,0.16,18,-10,0,0,0.35,0.47,0.67,0.79),
  prop("GLACIER NORTH PEAK","cone",-42,42,-150,34,42,32,0.64,0.76,0.84),
  prop("ICE CLIFF EAST","cube",43,22,-208,10,22,120,0.46,0.62,0.72),
  prop("ICE SPIRE","cone",83,36,-272,22,36,20,0.55,0.70,0.80),

@@ -25,7 +25,7 @@ scene={name="Kix Alpine Summit",skybox=true,camera={position={x=0,y=6,z=30},targ
  road("ALPINE RUNOUT",0,-0.08,-320,14,0.16,14,0,0,0,1.00,0.22,0.26,0.30),
  road("RIDGE TURNOUT",52,0.8,-80,8,0.16,14,7,0,0,0.88,0.33,0.39,0.42),
  road("RIDGE HIGH PAD",52,2.55,-110,9,0.16,16,0,0,0,0.92,0.40,0.46,0.48),
- road("RIDGE DROP",52,0.8,-140,8,0.16,14,-7,0,0,0.88,0.33,0.39,0.42)
+ road("RIDGE DROP",52,0.8,-140,8,0.16,14,-7,0,0,0.88,0.33,0.39,0.42),
  prop("ALPINE NORTH PEAK","cone",-42,34,-120,30,34,28,0.56,0.61,0.64),
  prop("ALPINE EAST PEAK","cone",46,42,-205,34,42,31,0.48,0.55,0.61),
  prop("ALPINE WEST RIDGE","cube",-58,17,-235,12,18,90,0.35,0.43,0.49),
