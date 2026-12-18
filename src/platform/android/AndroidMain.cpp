@@ -291,6 +291,21 @@ std::vector<kix::Matrix4> buildImportedNodeWorld(const kix::ImportedModel& model
 }
 
 void loadSceneModels(android_app* app,AppState& state) {
+    // Older app installs persisted scene.lua under internalDataPath. Those scenes still
+    // point at models/kixEngine/, while this release installs the same assets under models/bomb/.
+    bool migratedModelPaths=false;
+    for(auto& object:state.scene.objects) {
+        std::size_t position=object.modelPath.find("kixEngine/");
+        while(position!=std::string::npos) {
+            object.modelPath.replace(position,std::string("kixEngine/").size(),"bomb/");
+            migratedModelPaths=true;
+            position=object.modelPath.find("kixEngine/",position+std::string("bomb/").size());
+        }
+    }
+    if(migratedModelPaths) {
+        if(saveScene(state)) KIX_LOGI("KIX_SCENE_MODEL_PATHS_MIGRATED: kixEngine -> bomb");
+        else KIX_LOGE("KIX_SCENE_MODEL_PATH_MIGRATION_SAVE_FAILED");
+    }
     const char* external=app->activity->externalDataPath;
     const char* internal=app->activity->internalDataPath;
     const std::string root=external&&*external?external:(internal?internal:"");
@@ -302,6 +317,10 @@ void loadSceneModels(android_app* app,AppState& state) {
             if(filePath.rfind("models/",0)==0)filePath=root+"/"+filePath;
             else filePath=root+"/models/"+filePath;
         }
+        std::error_code modelPathError;
+        const bool modelFileExists=std::filesystem::is_regular_file(filePath,modelPathError);
+        KIX_LOGI("MODEL_IMPORT_BEGIN: key=%s path=%s exists=%s",
+                 object.modelPath.c_str(),filePath.c_str(),modelFileExists?"yes":"no");
         kix::ImportedModel model;
         std::string error;
         if(!kix::ModelImporter::load(filePath,model,&error)) {
@@ -344,8 +363,19 @@ void loadSceneModels(android_app* app,AppState& state) {
                 } else KIX_LOGE("CITY_BVH_COOK_FAILED: %s",filePath.c_str());
             } else KIX_LOGE("CITY_BVH_EMPTY: object=%s",object.name.c_str());
         }
-        KIX_LOGI("MODEL_READY: key=%s primitives=%zu textures=%zu",
-                 object.modelPath.c_str(),model.primitives.size(),model.images.size());
+        const std::size_t decodedImages=static_cast<std::size_t>(std::count_if(
+            model.images.begin(),model.images.end(),[](const kix::ImportedImage& image) {
+                return image.width>0&&image.height>0&&!image.rgba.empty();
+            }));
+        const std::size_t texturedMaterials=static_cast<std::size_t>(std::count_if(
+            model.materials.begin(),model.materials.end(),[](const kix::ImportedMaterial& material) {
+                return material.baseColorImage>=0;
+            }));
+        KIX_LOGI("MODEL_READY: key=%s primitives=%zu images=%zu decoded=%zu texturedMaterials=%zu",
+                 object.modelPath.c_str(),model.primitives.size(),model.images.size(),
+                 decodedImages,texturedMaterials);
+        if(texturedMaterials>0&&decodedImages==0)
+            KIX_LOGE("MODEL_HAS_TEXTURE_REFERENCES_BUT_NO_DECODED_IMAGES: %s",filePath.c_str());
     }
 }
 float pointerDistance(const AInputEvent* event) {
