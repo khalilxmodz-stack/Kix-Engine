@@ -805,7 +805,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                 skinJointCount=node.skin->joints_count;
             }
             if (!importGltfPrimitive(node.mesh->primitives[p],
-                                     skinIndex>=0?static_cast<int>(n):-1,skinIndex,skinJointCount,
+                                     static_cast<int>(n),skinIndex,skinJointCount,
                                      parsed,error)) {
                 freeData();
                 return false;
