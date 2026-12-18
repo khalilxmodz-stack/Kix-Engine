@@ -427,7 +427,7 @@ void resolve(SceneObjectSpec& a,SceneObjectSpec& b,Vector3& va,Vector3& vb,const
     if(vn<0&&denom>eps){
         const bool vehicleImpact=a.vehicleEnabled||b.vehicleEnabled;
         const float e=vehicleImpact
-            ?std::clamp(std::max(a.rigidBody.restitution,b.rigidBody.restitution),0.0f,0.48f)
+            ?std::clamp(std::max(a.rigidBody.restitution,b.rigidBody.restitution),0.0f,0.08f)
             :std::min(std::clamp(a.rigidBody.restitution,0.0f,1.0f),
                       std::clamp(b.rigidBody.restitution,0.0f,1.0f));
         jn=-(1+e)*vn/denom;const Vector3 j=c.normal*jn;impulse(a,va,-j,ra);impulse(b,vb,j,rb);
@@ -441,7 +441,10 @@ void resolve(SceneObjectSpec& a,SceneObjectSpec& b,Vector3& va,Vector3& vb,const
                 jt=std::clamp(jt,-jn*mu,jn*mu);const Vector3 jf=tangent*jt;
                 impulse(a,va,-jf,ra);impulse(b,vb,jf,rb);}}
     }
-    const float correction=c.depth/sum;
+    const bool vehicleContact=a.vehicleEnabled||b.vehicleEnabled;
+    const float correction=vehicleContact
+        ?std::min(std::max(0.0f,c.depth-0.008f)*0.72f,0.18f)/sum
+        :c.depth/sum;
     a.position-=c.normal*(correction*ia);b.position+=c.normal*(correction*ib);
 }
 float bodySweepRadius(const SceneObjectSpec& body) noexcept {
@@ -575,9 +578,15 @@ void continuousCollisionMove(SceneDocument& scene,SceneObjectSpec& moving,const 
                              const Vector3& end,Vector3& velocity) {
     if(!moving.collisionEnabled||!moving.rigidBody.continuousCollision||invMass(moving)<=0.0f)return;
     const Vector3 delta=end-start;
-    const float travel=delta.length(),sweepRadius=bodySweepRadius(moving);
+    const Vector3 extents=half(moving);
+    // Treat the truck as a compact swept chassis volume rather than a sphere
+    // as large as its complete diagonal; the old radius collided with roads early.
+    const float sweepRadius=moving.vehicleEnabled
+        ?std::max({extents.x*0.82f,extents.y+0.12f,extents.z*0.50f})
+        :bodySweepRadius(moving);
+    const float travel=delta.length();
     const float threshold=std::max(moving.rigidBody.ccdMotionThreshold,
-                                   sweepRadius*(moving.vehicleEnabled?0.11f:0.30f));
+                                   sweepRadius*(moving.vehicleEnabled?0.14f:0.30f));
     if(travel<threshold||sweepRadius<=0.0f)return;
     float earliest=1.0f;Vector3 hitOutward{};SceneObjectSpec* hitObject=nullptr;
     for(auto& target:scene.objects) {
@@ -999,19 +1008,30 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
         if(!grounded[i])continue;
         const float travelSafe=std::max(suspensionTravel,0.08f);
         const float compressionRatio=std::clamp(compress[i]/travelSafe,0.0f,1.0f);
-        const float progressiveSpring=1.0f+1.65f*compressionRatio*compressionRatio;
-        const float bumpRatio=std::max(0.0f,(compressionRatio-0.76f)/0.24f);
-        const float bumpStop=config_.bumpStopStrength*bumpRatio*bumpRatio*travelSafe*0.045f;
-        // Damping opposes suspension compression. A positive rate must resist,
-        // not add force to, the bump impact.
+        const float progressiveSpring=1.0f+0.85f*compressionRatio*compressionRatio;
+        const float bumpRatio=std::max(0.0f,(compressionRatio-0.82f)/0.18f);
+        const float bumpStop=config_.bumpStopStrength*bumpRatio*bumpRatio*travelSafe*0.035f;
+        // Compression velocity pushes the chassis away from the wheel;
+        // rebound velocity pulls it back. A negative sign here pumps energy
+        // into the chassis every time the spring extends.
         const float spring=std::clamp(
-            config_.springStrength*compress[i]*progressiveSpring-config_.damperStrength*rate+bumpStop,
-            0.0f,config_.mass*9.81f*3.2f);
+            config_.springStrength*compress[i]*progressiveSpring+
+                config_.damperStrength*rate+bumpStop,
+            0.0f,config_.mass*9.81f*0.82f);
         normalLoad[i]=spring;
         const Vector3 springForce=contactNormals[i]*spring;
         total+=springForce;
         torque+=Vector3::cross(wheelHits[i].point-body->position,springForce);
-        const float steerAngle=i<2?state.steeringAngle:0.0f;
+        float steerAngle=0.0f;
+        if(i<2U&&std::abs(state.steeringAngle)>0.001f) {
+            constexpr float wheelbase=3.28f,halfTrack=1.30f;
+            const float turnRadius=std::max(1.75f,wheelbase/std::tan(std::abs(state.steeringAngle)));
+            const bool turningLeft=state.steeringAngle>0.0f;
+            const bool innerWheel=(i==0U&&turningLeft)||(i==1U&&!turningLeft);
+            const float denominator=turnRadius+(innerWheel?-halfTrack:halfTrack);
+            steerAngle=std::copysign(std::atan(wheelbase/std::max(0.25f,denominator)),
+                                      state.steeringAngle);
+        }
         Vector3 f=q.rotate({-std::sin(steerAngle),0.0f,-std::cos(steerAngle)});
         f=(f-contactNormals[i]*Vector3::dot(f,contactNormals[i])).normalized();
         if(f.lengthSquared()<1.0e-6f)f=q.rotate({0.0f,0.0f,-1.0f}).normalized();
@@ -1022,7 +1042,9 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     for(int axle=0;axle<2;++axle) {
         const std::size_t leftIndex=static_cast<std::size_t>(axle*2),rightIndex=leftIndex+1U;
         if(!grounded[leftIndex]||!grounded[rightIndex])continue;
-        const float anti=(compress[leftIndex]-compress[rightIndex])*config_.antiRollStrength;
+        const float antiLimit=config_.mass*9.81f*0.20f;
+        const float anti=std::clamp((compress[leftIndex]-compress[rightIndex])*config_.antiRollStrength,
+                                    -antiLimit,antiLimit);
         const Vector3 leftForce=contactNormals[leftIndex]*(-anti);
         const Vector3 rightForce=contactNormals[rightIndex]*anti;
         normalLoad[leftIndex]=std::max(0.0f,normalLoad[leftIndex]-anti);
@@ -1113,8 +1135,10 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
             tiltVelocity*std::exp(-config_.uprightDamping*dt)+
             tiltError*(config_.uprightStrength*dt);
     }
-    state.linearVelocity=state.linearVelocity*std::exp(-0.025f*dt);
-    state.angularVelocity=state.angularVelocity*std::exp(-0.08f*dt);
+    state.linearVelocity=state.linearVelocity*std::exp(-0.045f*dt);
+    state.angularVelocity=state.angularVelocity*std::exp((groundedCount>0?-0.16f:-0.28f)*dt);
+    const float angularSpeed=state.angularVelocity.length();
+    if(angularSpeed>5.5f)state.angularVelocity*=5.5f/angularSpeed;
     const Vector3 previousPosition=body->position;
     body->rigidBody.angularVelocity=state.angularVelocity;
     body->position+=state.linearVelocity*dt;

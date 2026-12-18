@@ -525,6 +525,56 @@ void testFourWheelVehicleDynamics() {
         CHECK(std::abs(scene.objects[0].rotationDegrees.x)<=28.1f);
         CHECK(std::abs(scene.objects[0].rotationDegrees.z)<=28.1f);
     }
+
+    // A heavy truck parked on a flat road must settle instead of bouncing
+    // indefinitely because the shock absorber pumps energy into the chassis.
+    kix::SceneDocument parkedScene;
+    kix::SceneObjectSpec flatRoad;
+    flatRoad.name="Flat Suspension Test Road";
+    flatRoad.position={0.0f,-0.08f,0.0f};
+    flatRoad.scale={12.0f,0.16f,40.0f};
+    flatRoad.collisionEnabled=true;
+    flatRoad.rigidBody.type=kix::RigidBodyType::Static;
+    flatRoad.rigidBody.shape=kix::CollisionShape::Box;
+    flatRoad.rigidBody.friction=1.0f;
+    CHECK(parkedScene.addObject(flatRoad));
+    kix::SceneObjectSpec heavyTruck;
+    heavyTruck.name="Parked Heavy Truck";
+    heavyTruck.position={0.0f,1.58f,0.0f};
+    heavyTruck.colliderHalfExtents={1.28f,0.60f,2.12f};
+    heavyTruck.rigidBody.type=kix::RigidBodyType::Dynamic;
+    heavyTruck.rigidBody.shape=kix::CollisionShape::Box;
+    heavyTruck.rigidBody.mass=2400.0f;
+    heavyTruck.rigidBody.useGravity=true;
+    heavyTruck.rigidBody.continuousCollision=false;
+    heavyTruck.vehicleEnabled=true;
+    heavyTruck.collisionEnabled=true;
+    CHECK(parkedScene.addObject(heavyTruck));
+    kix::VehicleConfig stableConfig;
+    stableConfig.mass=2400.0f;
+    stableConfig.wheelRadius=0.72f;
+    stableConfig.suspensionRestLength=0.48f;
+    stableConfig.suspensionTravel=0.42f;
+    stableConfig.springStrength=24500.0f;
+    stableConfig.damperStrength=6800.0f;
+    stableConfig.antiRollStrength=7600.0f;
+    stableConfig.bumpStopStrength=82000.0f;
+    stableConfig.wheelOffsets={{
+        {-1.30f,-0.50f,-1.64f},{1.30f,-0.50f,-1.64f},
+        {-1.30f,-0.50f,1.64f},{1.30f,-0.50f,1.64f}}};
+    kix::VehicleDynamics stableVehicle(stableConfig);
+    kix::VehicleState parkedState;
+    kix::VehicleInput noInput;
+    float highestParkedY=parkedScene.objects[1].position.y;
+    for(int i=0;i<600;++i) {
+        CHECK(stableVehicle.step(parkedScene,parkedScene.objects[1].id,noInput,
+                                 parkedState,1.0f/60.0f,-1.0f));
+        highestParkedY=std::max(highestParkedY,parkedScene.objects[1].position.y);
+    }
+    CHECK(parkedState.suspensionInitialized);
+    CHECK(parkedScene.objects[1].position.y<1.95f);
+    CHECK(highestParkedY<2.05f);
+    CHECK(std::abs(parkedState.linearVelocity.y)<0.75f);
 }
 
 

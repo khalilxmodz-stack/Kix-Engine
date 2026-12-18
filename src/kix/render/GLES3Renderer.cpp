@@ -1007,20 +1007,58 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                 drawFallbackPart(0,trim,{0.0f,0.49f,-2.23f},{1.17f,0.16f,0.12f});
                 drawFallbackPart(0,trim,{0.0f,0.48f,2.23f},{1.12f,0.15f,0.12f});
                 drawFallbackPart(0,trim,{0.0f,0.55f,-2.205f},{0.46f,0.17f,0.035f});
+                // Front grille, recovery winch, skid plate and bull bar.
+                drawFallbackPart(0,trim,{0.0f,0.70f,-2.17f},{0.48f,0.22f,0.045f});
+                drawFallbackPart(0,headlamp,{0.0f,0.56f,-2.27f},{0.22f,0.075f,0.055f});
+                drawFallbackPart(0,trim,{0.0f,0.32f,-2.35f},{1.30f,0.10f,0.16f});
+                drawFallbackPart(0,trim,{0.0f,0.18f,-2.22f},{1.12f,0.08f,0.22f});
+                for(int grilleBar=0;grilleBar<7;++grilleBar) {
+                    const float gx=-0.36f+static_cast<float>(grilleBar)*0.12f;
+                    drawFallbackPart(0,rim,{gx,0.70f,-2.225f},{0.018f,0.18f,0.018f});
+                }
+                // Roof rack and reinforced roll-cage pillars.
+                drawFallbackPart(0,trim,{0.0f,1.40f,-0.18f},{0.94f,0.075f,1.03f});
+                drawFallbackPart(0,trim,{-0.79f,1.22f,-0.62f},{0.055f,0.34f,0.06f});
+                drawFallbackPart(0,trim,{0.79f,1.22f,-0.62f},{0.055f,0.34f,0.06f});
+                drawFallbackPart(0,trim,{-0.79f,1.22f,0.48f},{0.055f,0.34f,0.06f});
+                drawFallbackPart(0,trim,{0.79f,1.22f,0.48f},{0.055f,0.34f,0.06f});
+                drawFallbackPart(0,trim,{0.0f,1.39f,0.48f},{0.80f,0.045f,0.045f});
+                // Door armor, side steps, mirrors and flared wheel arches.
+                for(float side:{-1.0f,1.0f}) {
+                    drawFallbackPart(0,trim,{side*1.12f,0.05f,0.12f},{0.13f,0.09f,1.12f});
+                    drawFallbackPart(0,trim,{side*0.92f,0.91f,0.10f},{0.035f,0.025f,0.20f});
+                    drawFallbackPart(0,trim,{side*1.02f,1.12f,-0.54f},{0.18f,0.055f,0.12f});
+                    drawFallbackPart(0,glass,{side*1.12f,1.13f,-0.54f},{0.06f,0.095f,0.11f});
+                    for(float zArch:{-1.64f,1.64f})
+                        drawFallbackPart(0,paint,{side*1.18f,-0.02f,zArch},{0.22f,0.13f,0.76f});
+                }
+                // Rear spare tyre mount and strengthened bumper.
+                drawFallbackPart(0,trim,{0.0f,0.77f,2.24f},{0.72f,0.10f,0.10f});
+                drawFallbackPart(0,trim,{0.0f,0.20f,2.34f},{1.20f,0.10f,0.18f});
                 for(float side:{-0.82f,0.82f}) {
                     drawFallbackPart(0,headlamp,{side,0.69f,-2.18f},{0.17f,0.10f,0.035f});
                     drawFallbackPart(0,tailLamp,{side,0.61f,2.18f},{0.15f,0.10f,0.035f});
-                    drawFallbackPart(0,trim,{side,0.83f,0.12f},{0.055f,0.035f,0.54f});
                 }
+                drawFallbackPart(3,rubber,{0.0f,0.91f,2.30f},{0.38f,0.14f,0.38f},
+                                 Quaternion::fromEulerRadians({1.57079632679f,0.0f,0.0f}));
+                drawFallbackPart(3,rim,{0.0f,0.91f,2.40f},{0.22f,0.055f,0.22f},
+                                 Quaternion::fromEulerRadians({1.57079632679f,0.0f,0.0f}));
                 const float tireRadius=vehicleWheelRadius_,tireWidth=0.29f;
                 for(std::size_t wheel=0;wheel<4;++wheel) {
                     const float side=(wheel%2U==0U)?-1.0f:1.0f;
                     const float xSide=side*1.30f,zSide=(wheel<2U)?-1.64f:1.64f;
                     const float wheelY=-0.50f-vehicleSuspensionRestLength_+
                                        vehicleSuspensionCompression_[wheel];
-                    const float steer=wheel<2U?vehicleSteeringAngle_:0.0f;
-                    // Spin around the cylinder's axle first, align its axle to X,
-                    // then apply steering to the complete front-wheel assembly.
+                    float steer=0.0f;
+                    if(wheel<2U&&std::abs(vehicleSteeringAngle_)>0.001f) {
+                        constexpr float wheelbase=3.28f,halfTrack=1.30f;
+                        const float turnRadius=std::max(1.75f,wheelbase/std::tan(std::abs(vehicleSteeringAngle_)));
+                        const bool leftTurn=vehicleSteeringAngle_>0.0f;
+                        const bool inner=(wheel==0U&&leftTurn)||(wheel==1U&&!leftTurn);
+                        steer=std::copysign(std::atan(wheelbase/
+                            std::max(0.25f,turnRadius+(inner?-halfTrack:halfTrack))),vehicleSteeringAngle_);
+                    }
+                    // Rotate each front wheel by its own Ackermann steering angle.
                     const Quaternion wheelRotation=
                         Quaternion::fromEulerRadians({0.0f,steer,0.0f})*
                         Quaternion::fromEulerRadians({0.0f,0.0f,1.57079632679f})*
@@ -1030,6 +1068,17 @@ void GLES3Renderer::draw(const SceneDocument& scene,float elapsedSeconds) {
                                      {tireRadius*0.58f,0.055f,tireRadius*0.58f},wheelRotation);
                     drawFallbackPart(3,trim,{xSide+side*tireWidth*0.72f,wheelY,zSide},
                                      {tireRadius*0.15f,0.065f,tireRadius*0.15f},wheelRotation);
+                    // Six raised tread blocks per tyre rotate with the wheel hub.
+                    for(int tread=0;tread<6;++tread) {
+                        const float angle=static_cast<float>(tread)*1.0471975512f;
+                        const Vector3 radial{0.0f,std::cos(angle)*(tireRadius+0.008f),
+                                                  std::sin(angle)*(tireRadius+0.008f)};
+                        const Vector3 treadPosition=Vector3{xSide,wheelY,zSide}+wheelRotation.rotate(radial);
+                        const Quaternion treadRotation=wheelRotation*
+                            Quaternion::fromEulerRadians({angle,0.0f,0.0f});
+                        drawFallbackPart(0,rubber,treadPosition,
+                                         {tireWidth*0.94f,0.085f,0.16f},treadRotation);
+                    }
                 }
             } else {
                 const Matrix4 mvp=projection_*view*objectModel;

@@ -154,10 +154,10 @@ void configureGiantTruck(AppState& state) noexcept {
     kix::VehicleConfig config;
     config.mass=2400.0f;config.wheelRadius=0.72f;
     config.suspensionRestLength=0.48f;config.suspensionTravel=0.42f;
-    config.springStrength=82000.0f;config.damperStrength=12500.0f;
-    config.antiRollStrength=24500.0f;config.bumpStopStrength=340000.0f;
-    config.tireFriction=1.42f;config.corneringStiffness=8.4f;
-    config.engineForce=28500.0f;config.brakeForce=36000.0f;
+    config.springStrength=24500.0f;config.damperStrength=6800.0f;
+    config.antiRollStrength=7600.0f;config.bumpStopStrength=82000.0f;
+    config.tireFriction=1.30f;config.corneringStiffness=7.8f;
+    config.engineForce=26500.0f;config.brakeForce=34000.0f;
     config.handbrakeGrip=0.22f;config.maxSteerRadians=0.46f;config.steeringResponse=6.8f;
     config.uprightStrength=10.5f;config.uprightDamping=5.4f;config.maxBodyTiltDegrees=31.0f;
     config.maxSpeed=42.0f;config.aerodynamicDrag=0.39f;config.rollingResistance=72.0f;
@@ -173,9 +173,9 @@ void configureGiantTruck(AppState& state) noexcept {
         object.colliderHalfExtents={1.28f,0.60f,2.12f};
         object.rigidBody.type=kix::RigidBodyType::Dynamic;
         object.rigidBody.shape=kix::CollisionShape::Box;
-        object.rigidBody.mass=config.mass;object.rigidBody.friction=1.34f;
-        object.rigidBody.restitution=0.08f;object.rigidBody.linearDamping=0.025f;
-        object.rigidBody.angularDamping=0.14f;object.rigidBody.useGravity=true;
+        object.rigidBody.mass=config.mass;object.rigidBody.friction=1.28f;
+        object.rigidBody.restitution=0.0f;object.rigidBody.linearDamping=0.055f;
+        object.rigidBody.angularDamping=0.22f;object.rigidBody.useGravity=true;
         object.rigidBody.continuousCollision=true;object.rigidBody.ccdMotionThreshold=0.10f;
     }
 }
@@ -359,8 +359,9 @@ void loadSceneModels(android_app* app,AppState& state) {
             object.modelPath.clear();
             if(object.name=="BMW M3 Touring")object.name="Giant Offroad Truck";
             object.colliderHalfExtents={1.28f,0.60f,2.12f};
-            object.rigidBody.mass=2400.0f;object.rigidBody.friction=1.34f;
-            object.rigidBody.restitution=0.08f;object.rigidBody.continuousCollision=true;
+            object.rigidBody.mass=2400.0f;object.rigidBody.friction=1.28f;
+            object.rigidBody.restitution=0.0f;object.rigidBody.linearDamping=0.055f;
+            object.rigidBody.angularDamping=0.22f;object.rigidBody.continuousCollision=true;
             object.rigidBody.ccdMotionThreshold=0.10f;
             object.position.y=std::max(object.position.y,1.58f);
             migratedVehicleAsset=true;
@@ -1019,7 +1020,8 @@ void android_main(android_app* app) {
     else loadedScene=state.lua.loadScene(source,state.scene,&error);
     // Upgrade both earlier bundled driving scenes. Keep the car's saved slider size.
     const bool bundledDemoScene=state.scene.name=="Kix City Drive"||
-        state.scene.name=="Kix Vehicle Test Track";
+        state.scene.name=="Kix Vehicle Test Track"||
+        state.scene.name=="Kix Offroad Pro Test Track";
     if(loadedScene&&bundledDemoScene) {
         float savedCarScale=1.0f;
         for(const auto& object:state.scene.objects)if(object.vehicleEnabled) {
