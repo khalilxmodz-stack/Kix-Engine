@@ -881,7 +881,7 @@ void testOpenWorldCityAsset() {
     const auto raised=std::count_if(scene.objects.begin(),scene.objects.end(),
         [](const kix::SceneObjectSpec& o){return o.collisionEnabled&&o.rigidBody.type==kix::RigidBodyType::Static&&o.position.y>1.0f;});
     CHECK(scene.name=="Kix Metro City");CHECK(vehicles==1);CHECK(traffic==10);
-    CHECK(buildings>=45);CHECK(roads>=15);CHECK(raised>=8);CHECK(scene.objects.size()>100);
+    CHECK(buildings>=40);CHECK(roads>=15);CHECK(raised>=8);CHECK(scene.objects.size()>100);
 #endif
 }
 

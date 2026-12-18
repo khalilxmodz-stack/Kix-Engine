@@ -196,16 +196,16 @@ void updateCityTraffic(AppState& state,float deltaSeconds) noexcept {
   float distance=std::fmod(state.trafficProgress[car]+speed*dt,length);
   if(distance<0.0f)distance+=length;
   state.trafficProgress[car]=distance;
-  Vector3 start=path[0],end=path[1];float segmentLength=0.0f;
+  kix::Vector3 start=path[0],end=path[1];float segmentLength=0.0f;
   for(std::size_t i=0;i<path.size();++i) {
-   const Vector3 a=path[i],b=path[(i+1U)%path.size()];
+   const kix::Vector3 a=path[i],b=path[(i+1U)%path.size()];
    const float current=(b-a).length();
    if(distance<=current){start=a;end=b;segmentLength=current;break;}
    distance-=current;
   }
-  const Vector3 direction=(end-start).normalized();
+  const kix::Vector3 direction=(end-start).normalized();
   const float fraction=segmentLength>1.0e-4f?std::clamp(distance/segmentLength,0.0f,1.0f):0.0f;
-  const Vector3 position=start+(end-start)*fraction;
+  const kix::Vector3 position=start+(end-start)*fraction;
   const float yaw=std::atan2(-direction.x,-direction.z)*57.2957795f;
   if(auto* body=state.scene.findObject(state.trafficBodyIds[car])) {
    body->position={position.x,0.55f,position.z};body->rotationDegrees={0.0f,yaw,0.0f};
