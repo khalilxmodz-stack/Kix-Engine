@@ -584,6 +584,25 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         parsed.nodes.push_back(std::move(node));
     }
 
+    // Build parent links from each node's child list. Some exported glTF files do
+    // not populate cgltf_node::parent during parsing, although their child arrays
+    // are valid; the engine hierarchy, wheel-pivot detection and pose evaluator all
+    // need the explicit parent relation.
+    for(cgltf_size parentIndex=0;parentIndex<data->nodes_count;++parentIndex) {
+        const cgltf_node& sourceParent=data->nodes[parentIndex];
+        for(cgltf_size childIndex=0;childIndex<sourceParent.children_count;++childIndex) {
+            const cgltf_node* child=sourceParent.children[childIndex];
+            if(!child)continue;
+            const std::ptrdiff_t childOffset=child-data->nodes;
+            if(childOffset<0||static_cast<cgltf_size>(childOffset)>=data->nodes_count) {
+                setError(error,"glTF node child pointer is outside the node array");
+                freeData();
+                return false;
+            }
+            parsed.nodes[static_cast<std::size_t>(childOffset)].parentIndex=static_cast<int>(parentIndex);
+        }
+    }
+
     parsed.skins.reserve(data->skins_count);
     for(cgltf_size i=0;i<data->skins_count;++i) {
         const cgltf_skin& source=data->skins[i];
@@ -893,6 +912,10 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
         };
         for(std::size_t i=0;i<parsed.nodes.size();++i)buildWorld(i);
 
+        constexpr float vehicleAssetScale=1.0f;
+        constexpr float vehicleYawDegrees=-138.0f;
+        const Matrix4 align=Matrix4::rotation(Quaternion::fromEulerRadians(
+            {0.0f,vehicleYawDegrees*3.1415926535f/180.0f,0.0f}));
         Vector3 minimum{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),
                         std::numeric_limits<float>::max()};
         Vector3 maximum{-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),
@@ -903,7 +926,7 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
                 static_cast<std::size_t>(primitive.nodeIndex)<nodeWorld.size()
                 ?nodeWorld[static_cast<std::size_t>(primitive.nodeIndex)]:Matrix4::identity();
             for(const auto& vertex:primitive.mesh.vertices) {
-                const Vector3 p=node.transformPoint(vertex.position);
+                const Vector3 p=align.transformPoint(node.transformPoint(vertex.position));
                 if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))continue;
                 minimum.x=std::min(minimum.x,p.x);minimum.y=std::min(minimum.y,p.y);
                 minimum.z=std::min(minimum.z,p.z);maximum.x=std::max(maximum.x,p.x);
@@ -915,13 +938,11 @@ bool ModelImporter::loadGLTF(const std::string& path, ImportedModel& output, std
             const Vector3 center{(minimum.x+maximum.x)*0.5f,
                                  (minimum.y+maximum.y)*0.5f,
                                  (minimum.z+maximum.z)*0.5f};
-            constexpr float vehicleAssetScale=3.3f;
-            constexpr float vehicleYawDegrees=-138.0f;
-            const Matrix4 centerOrigin=Matrix4::translation({-center.x,-center.y,-center.z});
-            const Matrix4 align=Matrix4::rotation(Quaternion::fromEulerRadians(
-                {0.0f,vehicleYawDegrees*3.1415926535f/180.0f,0.0f}));
-            parsed.modelTransform=Matrix4::scaling({vehicleAssetScale,vehicleAssetScale,vehicleAssetScale})*
-                                  align*centerOrigin;
+            // This asset is already authored close to real-world metre units. Apply
+            // orientation first, then center the rotated bounds to avoid offset drift.
+            parsed.modelTransform=Matrix4::scaling(
+                {vehicleAssetScale,vehicleAssetScale,vehicleAssetScale})*
+                Matrix4::translation({-center.x,-center.y,-center.z})*align;
 
             // Detect four wheel assemblies structurally (four siblings, each with
             // three material sub-parts) instead of hard-coding generated node names.
