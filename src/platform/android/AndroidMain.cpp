@@ -325,14 +325,29 @@ void loadSceneModels(android_app* app,AppState& state) {
              object.name=="BMW M3 Touring")) {
             object.modelPath="models/bomb/new_car/scene.gltf";
             object.name="Offroad Car";
-            object.colliderHalfExtents={0.82f,0.44f,1.10f};
+            object.colliderHalfExtents={1.30f,0.62f,1.38f};
+            object.rigidBody.mass=1500.0f;
+            object.rigidBody.friction=1.22f;
+            object.rigidBody.restitution=0.28f;
+            object.rigidBody.continuousCollision=true;
+            object.rigidBody.ccdMotionThreshold=0.12f;
+            migratedVehicleAsset=true;
+        } else if(object.vehicleEnabled&&
+                  object.modelPath.find("models/bomb/new_car/scene.gltf")!=std::string::npos&&
+                  object.colliderHalfExtents.x<1.0f) {
+            object.colliderHalfExtents={1.30f,0.62f,1.38f};
+            object.rigidBody.mass=1500.0f;
+            object.rigidBody.friction=1.22f;
+            object.rigidBody.restitution=0.28f;
+            object.rigidBody.continuousCollision=true;
+            object.rigidBody.ccdMotionThreshold=0.12f;
             migratedVehicleAsset=true;
         }
     }
     if(migratedModelPaths||migratedVehicleAsset) {
         if(saveScene(state)) {
             if(migratedVehicleAsset)
-                KIX_LOGI("KIX_VEHICLE_ASSET_MIGRATED: BMW -> bundled Offroad Car");
+                KIX_LOGI("KIX_VEHICLE_ASSET_MIGRATED: updated Offroad car chassis and collider");
             else KIX_LOGI("KIX_SCENE_MODEL_PATHS_MIGRATED: kixEngine -> bomb");
         } else KIX_LOGE("KIX_SCENE_MODEL_PATH_MIGRATION_SAVE_FAILED");
     }
@@ -358,9 +373,36 @@ void loadSceneModels(android_app* app,AppState& state) {
             if(object.vehicleEnabled)KIX_LOGW("KIX_VEHICLE_FALLBACK_ACTIVE: procedural car replaces missing import");
             continue;
         }
-        if(object.vehicleEnabled)
+        if(object.vehicleEnabled) {
             KIX_LOGI("KIX_VEHICLE_IMPORT_STATS: primitives=%zu images=%zu",
                      model.primitives.size(),model.images.size());
+            std::array<kix::Vector3,4> wheelCenters{};
+            std::array<bool,4> wheelFound{};
+            for(const auto& primitive:model.primitives) {
+                if(primitive.vehicleWheelIndex<0||primitive.vehicleWheelIndex>=4)continue;
+                const std::size_t index=static_cast<std::size_t>(primitive.vehicleWheelIndex);
+                if(!wheelFound[index]) {
+                    wheelCenters[index]=primitive.vehicleWheelCenter;
+                    wheelFound[index]=true;
+                }
+            }
+            if(std::all_of(wheelFound.begin(),wheelFound.end(),[](bool found){return found;})) {
+                // Order pivots as front-left, front-right, rear-left, rear-right.
+                std::sort(wheelCenters.begin(),wheelCenters.end(),[](const kix::Vector3& a,
+                                                                       const kix::Vector3& b) {
+                    if(std::abs(a.z-b.z)>0.05f)return a.z<b.z;
+                    return a.x<b.x;
+                });
+                kix::VehicleConfig vehicleConfig;
+                vehicleConfig.wheelOffsets=wheelCenters;
+                vehicleConfig.wheelRadius=0.40f;
+                state.vehicle=kix::VehicleDynamics(vehicleConfig);
+                state.vehicleState.suspensionInitialized=false;
+                KIX_LOGI("KIX_VEHICLE_WHEEL_PIVOTS_READY: front=(%.2f,%.2f,%.2f) rear=(%.2f,%.2f,%.2f)",
+                         wheelCenters[0].x,wheelCenters[0].y,wheelCenters[0].z,
+                         wheelCenters[2].x,wheelCenters[2].y,wheelCenters[2].z);
+            } else KIX_LOGW("KIX_VEHICLE_WHEEL_PIVOTS_MISSING: using fallback physics offsets");
+        }
         if(!state.renderer.loadModel(object.modelPath,model,&error)) {
             KIX_LOGE("MODEL_UPLOAD_FAILED (%s): %s",filePath.c_str(),error.c_str());
             if(object.vehicleEnabled)KIX_LOGW("KIX_VEHICLE_FALLBACK_ACTIVE: procedural car replaces failed GPU upload");
@@ -1067,6 +1109,19 @@ void android_main(android_app* app) {
                     state.luaScriptFailed=true;
                 }
             }
+            float vehicleForwardSpeed=0.0f;
+            float vehicleSteering=0.0f;
+            if(state.running) {
+                for(const auto& vehicleObject:state.scene.objects)if(vehicleObject.vehicleEnabled) {
+                    const kix::Quaternion orientation=kix::Quaternion::fromEulerRadians(
+                        vehicleObject.rotationDegrees*(3.1415926535f/180.0f));
+                    const kix::Vector3 forward=orientation.rotate({0.0f,0.0f,-1.0f});
+                    vehicleForwardSpeed=kix::Vector3::dot(state.vehicleState.linearVelocity,forward);
+                    vehicleSteering=state.vehicleState.steeringAngle;
+                    break;
+                }
+            }
+            state.renderer.setVehicleMotion(vehicleForwardSpeed,vehicleSteering,delta);
             if(!state.firstFrameLogged) KIX_LOGI("KIX_FIRST_FRAME_BEGIN");
             state.renderer.setRuntimeMode(state.running);
             state.renderer.draw(state.scene,now);

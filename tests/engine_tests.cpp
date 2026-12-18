@@ -355,6 +355,16 @@ void testModelImporters() {
             CHECK(newCar.primitives.size()<=64U);
             CHECK(newCar.materials.size()==48U);
             CHECK(newCar.images.size()==34U);
+            std::array<std::size_t,4> wheelPrimitiveCounts{};
+            std::size_t steeringWheelPrimitives=0U;
+            for(const auto& primitive:newCar.primitives)if(primitive.vehicleWheelIndex>=0) {
+                CHECK(primitive.vehicleWheelIndex<4);
+                if(primitive.vehicleWheelIndex>=0&&primitive.vehicleWheelIndex<4)
+                    ++wheelPrimitiveCounts[static_cast<std::size_t>(primitive.vehicleWheelIndex)];
+                if(primitive.vehicleSteeringWheel)++steeringWheelPrimitives;
+            }
+            for(const auto count:wheelPrimitiveCounts)CHECK(count==3U);
+            CHECK(steeringWheelPrimitives==6U);
             const auto texturedMaterials=static_cast<std::size_t>(std::count_if(
                 newCar.materials.begin(),newCar.materials.end(),[](const kix::ImportedMaterial& m) {
                     return m.baseColorImage>=0;
