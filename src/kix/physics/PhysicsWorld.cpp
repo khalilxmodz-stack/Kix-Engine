@@ -946,10 +946,14 @@ bool VehicleDynamics::step(SceneDocument& scene,SceneObjectId id,const VehicleIn
     const Vector3 bodyScale{std::clamp(std::abs(body->scale.x),0.25f,3.0f),
                             std::clamp(std::abs(body->scale.y),0.25f,3.0f),
                             std::clamp(std::abs(body->scale.z),0.25f,3.0f)};
-    const float wheelRadius=config_.wheelRadius*bodyScale.y;
-    const float suspensionRest=config_.suspensionRestLength*bodyScale.y;
-    const float suspensionTravel=config_.suspensionTravel*bodyScale.y;
-    const float rayStart=config_.raycastStartOffset*bodyScale.y;
+    // Wheel and suspension dimensions follow the horizontal vehicle scale.
+    // Using the chassis height here makes small/low-profile collider shapes lose
+    // ground contact even when the car's wheelbase and track remain full-sized.
+    const float wheelScale=std::clamp(std::sqrt(bodyScale.x*bodyScale.z),0.25f,3.0f);
+    const float wheelRadius=config_.wheelRadius*wheelScale;
+    const float suspensionRest=config_.suspensionRestLength*wheelScale;
+    const float suspensionTravel=config_.suspensionTravel*wheelScale;
+    const float rayStart=config_.raycastStartOffset*wheelScale;
     const Vector3 rayDirection=-chassisUp;
     Vector3 total{0,-9.81f*config_.mass,0},torque{};
     std::array<float,4> compress{},normalLoad{};
